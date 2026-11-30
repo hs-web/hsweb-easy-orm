@@ -42,7 +42,7 @@ public class DialectTest {
         column.setExactString(true);
         Assert.assertEquals("varchar(64) character set utf8mb4 collate utf8mb4_0900_bin",
                             Dialect.MYSQL.buildColumnDataType(column));
-        Assert.assertEquals("varchar(64) collate \"C\"", Dialect.POSTGRES.buildColumnDataType(column));
+        Assert.assertEquals("varchar(64)", Dialect.POSTGRES.buildColumnDataType(column));
         Assert.assertTrue(column.clone().isExactString());
     }
 

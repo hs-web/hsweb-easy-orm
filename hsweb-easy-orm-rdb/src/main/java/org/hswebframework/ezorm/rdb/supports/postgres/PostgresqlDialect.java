@@ -27,7 +27,8 @@ import java.util.StringJoiner;
 public class PostgresqlDialect extends DefaultDialect {
     @Override
     protected String buildExactStringType(String dataType) {
-        return dataType + " collate \"C\"";
+        // The deterministic database collation preserves exact equality and existing join indexes.
+        return dataType;
     }
 
 
