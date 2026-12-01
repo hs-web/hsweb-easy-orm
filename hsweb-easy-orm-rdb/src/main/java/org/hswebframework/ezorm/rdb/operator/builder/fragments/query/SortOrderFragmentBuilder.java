@@ -80,10 +80,12 @@ public class SortOrderFragmentBuilder implements QuerySqlFragmentBuilder {
                 .map(builder -> builder.create(fullName, column, order))
                 .orElseGet(() -> PrepareSqlFragments.of().addSql(fullName));
 
-        return PrepareSqlFragments
-                .of()
-                .addFragments(fragments)
-                .addSql(order.getOrder().name());
+        Object nulls = order.getOpts() == null ? null : order.getOpts().get("nulls");
+        if (nulls != null && !"first".equals(nulls) && !"last".equals(nulls)) {
+            throw new IllegalArgumentException("nulls must be first or last");
+        }
+        return column.getDialect().buildOrderBy(fragments, order.getOrder() == SortOrder.Order.desc,
+            nulls == null ? null : "first".equals(nulls));
     }
 
 

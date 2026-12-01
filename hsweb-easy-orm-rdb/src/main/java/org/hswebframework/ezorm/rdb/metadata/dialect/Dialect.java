@@ -130,6 +130,22 @@ public interface Dialect extends Feature {
      * @return SQL片段
      * @since 4.2.1
      */
+    /** 转义 LIKE 中的字面文本；通配符由调用方在转义后添加，ESCAPE 子句须使用相同字符。 */
+    default String escapeLikePattern(String value, char escape) {
+        String marker = String.valueOf(escape);
+        return value.replace(marker, marker + marker).replace("%", marker + "%").replace("_", marker + "_");
+    }
+
+    /** 显式空值顺序使用标准 CASE 回退；provider 可提供等价原生排序。 */
+    default SqlFragments buildOrderBy(SqlFragments expression, boolean descending, Boolean nullsFirst) {
+        BatchSqlFragments result = new BatchSqlFragments();
+        if (nullsFirst != null) {
+            result.addSql("case when").add(expression).addSql("is null then", nullsFirst ? "0" : "1",
+                "else", nullsFirst ? "1" : "0", "end,");
+        }
+        return result.add(expression).addSql(descending ? "desc" : "asc");
+    }
+
     default SqlFragments buildLike(SqlFragments left,
                                    SqlFragments right,
                                    boolean not,

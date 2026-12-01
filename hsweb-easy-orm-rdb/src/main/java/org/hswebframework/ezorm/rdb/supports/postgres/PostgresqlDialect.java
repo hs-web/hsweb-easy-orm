@@ -26,6 +26,14 @@ import java.util.StringJoiner;
  */
 public class PostgresqlDialect extends DefaultDialect {
     @Override
+    public SqlFragments buildOrderBy(SqlFragments expression, boolean descending, Boolean nullsFirst) {
+        BatchSqlFragments result = new BatchSqlFragments();
+        result.add(expression).addSql(descending ? "desc" : "asc");
+        if (nullsFirst != null) result.addSql("nulls", nullsFirst ? "first" : "last");
+        return result;
+    }
+
+    @Override
     protected String buildExactStringType(String dataType) {
         // The deterministic database collation preserves exact equality and existing join indexes.
         return dataType;

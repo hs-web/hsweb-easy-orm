@@ -17,6 +17,11 @@ import java.sql.JDBCType;
  */
 public class SqlServerDialect extends DefaultDialect {
 
+    @Override
+    public String escapeLikePattern(String value, char escape) {
+        return super.escapeLikePattern(value, escape).replace("[", String.valueOf(escape) + "[");
+    }
+
     public SqlServerDialect() {
         super();
         addDataTypeBuilder(JDBCType.CHAR, (meta) -> StringUtils.concat("char(", meta.getLength(), ")"));
