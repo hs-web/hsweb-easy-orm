@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.supports.mssql;
 
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.metadata.DataType;
 import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.dialect.DefaultDialect;
@@ -90,4 +91,10 @@ public class SqlServerDialect extends DefaultDialect {
     public String getName() {
         return "Microsoft MSSQL Server";
     }
+
+    @Override
+    public SqlFragments buildJsonValue(String expression, String path) {
+        return SqlServerJsonTermFragmentBuilder.value.createScalarFragments(expression, path);
+    }
+
 }

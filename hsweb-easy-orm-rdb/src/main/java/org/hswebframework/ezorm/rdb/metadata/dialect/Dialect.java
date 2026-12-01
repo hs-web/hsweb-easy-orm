@@ -68,6 +68,15 @@ public interface Dialect extends Feature {
         return ValuesSqlFragments.of(columns, rows);
     }
 
+    /**
+     * 从 JSON 文本或原生 JSON 表达式读取文本标量，用于 SELECT 或关联条件。
+     * 表达式必须来自可信 SQL 元数据；路径沿用 JSON 条件语法并作为参数绑定。
+     * 缺失路径和 JSON null 沿用该方言的 JSON 值查询语义，不修改存储列类型。
+     */
+    default SqlFragments buildJsonValue(String expression, String path) {
+        throw new UnsupportedOperationException("JSON scalar expressions are not supported by " + getId());
+    }
+
     default String quote(String keyword, boolean changeCase) {
         if (keyword.startsWith(getQuoteStart()) && keyword.endsWith(getQuoteEnd())) {
             return keyword;

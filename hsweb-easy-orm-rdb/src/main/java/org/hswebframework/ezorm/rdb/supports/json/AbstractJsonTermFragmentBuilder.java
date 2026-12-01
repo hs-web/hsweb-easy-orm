@@ -6,6 +6,7 @@ import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.EmptySqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.PrepareSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.term.AbstractTermFragmentBuilder;
 import org.hswebframework.ezorm.rdb.utils.SqlUtils;
@@ -72,6 +73,12 @@ public abstract class AbstractJsonTermFragmentBuilder extends AbstractTermFragme
                                                                    RDBColumnMetadata column,
                                                                    JsonValueCondition condition,
                                                                    boolean number);
+
+    /** 与条件查询共用标量提取和路径绑定规则，不附加比较操作。 */
+    public SqlFragments createScalarFragments(String columnFullName, String path) {
+        JsonScalarExpression expression = createScalarExpression(columnFullName, null, JsonValueCondition.of(path, null), false);
+        return PrepareSqlFragments.of().addSql(expression.getSql()).addParameter(expression.getParameters());
+    }
 
     protected SqlFragments createValueFragments(String columnFullName,
                                                 RDBColumnMetadata column,

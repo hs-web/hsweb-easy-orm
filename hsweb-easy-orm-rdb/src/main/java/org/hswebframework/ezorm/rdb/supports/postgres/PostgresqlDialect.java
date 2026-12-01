@@ -199,4 +199,10 @@ public class PostgresqlDialect extends DefaultDialect {
     public String getName() {
         return "PostgreSQL";
     }
+
+    @Override
+    public SqlFragments buildJsonValue(String expression, String path) {
+        return PostgresqlJsonTermFragmentBuilder.value.createScalarFragments(expression, path);
+    }
+
 }

@@ -92,4 +92,10 @@ public class OracleDialect extends DefaultDialect {
             Collections.singletonList(value)
         );
     }
+
+    @Override
+    public SqlFragments buildJsonValue(String expression, String path) {
+        return OracleJsonTermFragmentBuilder.value.createScalarFragments(expression, path);
+    }
+
 }

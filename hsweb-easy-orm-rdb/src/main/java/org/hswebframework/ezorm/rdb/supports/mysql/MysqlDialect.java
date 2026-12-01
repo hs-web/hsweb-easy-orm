@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.supports.mysql;
 
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.metadata.DataType;
 import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.LiteralDataType;
@@ -95,4 +96,10 @@ public class MysqlDialect extends DefaultDialect {
     public String getName() {
         return "Mysql";
     }
+
+    @Override
+    public SqlFragments buildJsonValue(String expression, String path) {
+        return MysqlJsonTermFragmentBuilder.value.createScalarFragments(expression, path);
+    }
+
 }
