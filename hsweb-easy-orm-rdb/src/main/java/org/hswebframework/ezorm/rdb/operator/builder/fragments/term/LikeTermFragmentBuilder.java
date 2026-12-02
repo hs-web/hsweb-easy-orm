@@ -12,6 +12,11 @@ import java.util.ArrayList;
 import java.util.List;
 
 public class LikeTermFragmentBuilder extends AbstractTermFragmentBuilder {
+    public static final String OPTION_REVERSAL = "reversal";
+    public static final String OPTION_START_WITH = "startWith";
+    public static final String OPTION_END_WITH = "endWith";
+    public static final String OPTION_IGNORE_CASE = "ignoreCase";
+    public static final String OPTION_LITERAL = "literal";
     private final boolean not;
 
     public LikeTermFragmentBuilder(boolean not) {
@@ -22,11 +27,11 @@ public class LikeTermFragmentBuilder extends AbstractTermFragmentBuilder {
     @Override
     public SqlFragments createFragments(String columnFullName, RDBColumnMetadata column, Term term) {
 
-        boolean reversal = term.getOptions().contains("reversal");
-        boolean startWith = term.getOptions().contains("startWith");
-        boolean endWith = term.getOptions().contains("endWith");
-        boolean ignoreCase = term.getOptions().contains("ignoreCase");
-        boolean literal = term.getOptions().contains("literal");
+        boolean reversal = term.getOptions().contains(OPTION_REVERSAL);
+        boolean startWith = term.getOptions().contains(OPTION_START_WITH);
+        boolean endWith = term.getOptions().contains(OPTION_END_WITH);
+        boolean ignoreCase = term.getOptions().contains(OPTION_IGNORE_CASE);
+        boolean literal = term.getOptions().contains(OPTION_LITERAL);
         Dialect dialect = column == null ? Dialect.H2 : column.getDialect();
 
         SqlFragments left;
