@@ -5,6 +5,7 @@ import org.hswebframework.ezorm.core.param.TermType;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.PrepareSqlFragments;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 
 import java.util.ArrayList;
@@ -25,6 +26,7 @@ public class LikeTermFragmentBuilder extends AbstractTermFragmentBuilder {
         boolean startWith = term.getOptions().contains("startWith");
         boolean endWith = term.getOptions().contains("endWith");
         boolean ignoreCase = term.getOptions().contains("ignoreCase");
+        boolean literal = term.getOptions().contains("literal");
         Dialect dialect = column == null ? Dialect.H2 : column.getDialect();
 
         SqlFragments left;
@@ -35,12 +37,23 @@ public class LikeTermFragmentBuilder extends AbstractTermFragmentBuilder {
                 .addParameter(term.getValue());
             right = createReversalPattern(columnFullName, dialect, startWith, endWith);
         } else {
+            Object pattern = term.getValue();
+            if (literal && pattern != null) {
+                String escaped = escapeLiteral(String.valueOf(pattern));
+                pattern = (startWith ? "%" : "") + escaped + (endWith ? "%" : "");
+            }
             left = SqlFragments.of(columnFullName);
             right = PrepareSqlFragments.of()
                 .add(SqlFragments.QUESTION_MARK)
-                .addParameter(term.getValue());
+                .addParameter(pattern);
         }
-        return dialect.buildLike(left, right, not, ignoreCase);
+        SqlFragments fragments = dialect.buildLike(left, right, not, ignoreCase);
+        return literal && !reversal ? new BatchSqlFragments().add(fragments).addSql("escape '!'") : fragments;
+    }
+
+    /** literal 仅处理参数模式；通配符在转义后按 startWith/endWith 选项添加。 */
+    protected String escapeLiteral(String value) {
+        return value.replace("!", "!!").replace("%", "!%").replace("_", "!_");
     }
 
     private SqlFragments createReversalPattern(String columnFullName,

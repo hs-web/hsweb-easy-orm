@@ -93,9 +93,5 @@ public class OracleDialect extends DefaultDialect {
         );
     }
 
-    @Override
-    public SqlFragments buildJsonValue(String expression, String path) {
-        return OracleJsonTermFragmentBuilder.value.createScalarFragments(expression, path);
-    }
 
 }

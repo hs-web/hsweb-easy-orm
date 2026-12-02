@@ -75,8 +75,8 @@ public abstract class AbstractJsonTermFragmentBuilder extends AbstractTermFragme
                                                                    boolean number);
 
     /** 与条件查询共用标量提取和路径绑定规则，不附加比较操作。 */
-    public SqlFragments createScalarFragments(String columnFullName, String path) {
-        JsonScalarExpression expression = createScalarExpression(columnFullName, null, JsonValueCondition.of(path, null), false);
+    public SqlFragments createScalarFragments(String columnFullName, RDBColumnMetadata column, String path) {
+        JsonScalarExpression expression = createScalarExpression(columnFullName, column, JsonValueCondition.of(path, null), false);
         return PrepareSqlFragments.of().addSql(expression.getSql()).addParameter(expression.getParameters());
     }
 

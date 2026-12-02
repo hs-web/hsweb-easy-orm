@@ -4,7 +4,9 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.supports.json.JsonValueFunctionFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.function.SimpleFunctionFragmentBuilder;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.NotFillOrNullFragmentBuilder;
 
 public class SqlServerSchemaMetadata extends RDBSchemaMetadata {
 
@@ -16,7 +18,10 @@ public class SqlServerSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new SqlServer2012TableMetadataParser(this));
         addFeature(new SqlServerIndexMetadataParser(this));
         addFeature(Dialect.MSSQL);
+        addFeature(new JsonValueFunctionFragmentBuilder(SqlServerJsonTermFragmentBuilder.value));
         addFeature(new SqlServerQuerySqlBuilder(this));
+        addFeature(new SqlServerLikeTermFragmentBuilder(false));
+        addFeature(new NotFillOrNullFragmentBuilder(new SqlServerLikeTermFragmentBuilder(true)));
         addFeature(new SimpleFunctionFragmentBuilder("stddev_pop", "stdevp", "标准差(总体)"));
         addFeature(new SimpleFunctionFragmentBuilder("stddev_samp", "stdev", "标准差(样本)"));
 

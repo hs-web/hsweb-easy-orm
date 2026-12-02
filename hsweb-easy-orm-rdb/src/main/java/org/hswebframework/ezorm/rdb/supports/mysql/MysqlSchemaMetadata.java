@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.supports.json.JsonValueFunctionFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.CompositeExceptionTranslation;
 import org.hswebframework.ezorm.rdb.utils.FeatureUtils;
 
@@ -19,6 +20,7 @@ public class MysqlSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new MysqlIndexMetadataParser(this));
         addFeature(new MysqlTableMetadataParser(this));
         addFeature(Dialect.MYSQL);
+        addFeature(new JsonValueFunctionFragmentBuilder(MysqlJsonTermFragmentBuilder.value));
         addFeature(new CompositeExceptionTranslation()
                            .add(FeatureUtils.r2dbcIsAlive(), () -> MysqlR2DBCExceptionTranslation.of(this))
                            .add(MysqlJDBCExceptionTranslation.of(this))

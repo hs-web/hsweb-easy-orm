@@ -68,15 +68,6 @@ public interface Dialect extends Feature {
         return ValuesSqlFragments.of(columns, rows);
     }
 
-    /**
-     * 从 JSON 文本或原生 JSON 表达式读取文本标量，用于 SELECT 或关联条件。
-     * 表达式必须来自可信 SQL 元数据；路径沿用 JSON 条件语法并作为参数绑定。
-     * 缺失路径和 JSON null 沿用该方言的 JSON 值查询语义，不修改存储列类型。
-     */
-    default SqlFragments buildJsonValue(String expression, String path) {
-        throw new UnsupportedOperationException("JSON scalar expressions are not supported by " + getId());
-    }
-
     default String quote(String keyword, boolean changeCase) {
         if (keyword.startsWith(getQuoteStart()) && keyword.endsWith(getQuoteEnd())) {
             return keyword;
@@ -130,22 +121,6 @@ public interface Dialect extends Feature {
      * @return SQL片段
      * @since 4.2.1
      */
-    /** 转义 LIKE 中的字面文本；通配符由调用方在转义后添加，ESCAPE 子句须使用相同字符。 */
-    default String escapeLikePattern(String value, char escape) {
-        String marker = String.valueOf(escape);
-        return value.replace(marker, marker + marker).replace("%", marker + "%").replace("_", marker + "_");
-    }
-
-    /** 显式空值顺序使用标准 CASE 回退；provider 可提供等价原生排序。 */
-    default SqlFragments buildOrderBy(SqlFragments expression, boolean descending, Boolean nullsFirst) {
-        BatchSqlFragments result = new BatchSqlFragments();
-        if (nullsFirst != null) {
-            result.addSql("case when").add(expression).addSql("is null then", nullsFirst ? "0" : "1",
-                "else", nullsFirst ? "1" : "0", "end,");
-        }
-        return result.add(expression).addSql(descending ? "desc" : "asc");
-    }
-
     default SqlFragments buildLike(SqlFragments left,
                                    SqlFragments right,
                                    boolean not,

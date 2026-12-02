@@ -61,7 +61,9 @@ List<Map<String,Object>> dataList= operator.dml().query()
 
 数值列可通过 `RDBColumnMetadata.setUnconstrainedNumeric(true)` 或 `@ColumnType(jdbcType = JDBCType.NUMERIC, unconstrainedNumeric = true)` 声明不固定精度和小数位，Java 精确小数使用 `BigDecimal`。标准 NUMERIC／DECIMAL 类型及 number 别名只解析类型语义；注解、动态列及表结构反读共用方言注册的 `DataTypeBuilder`，在构造类型时读取列声明并补齐该方言的默认精度，不改写列元数据。PostgreSQL 使用裸 `numeric`／`decimal` 表示无约束，其他方言明确拒绝；不需要 columnDefinition 或专用方言方法。显式自定义类型构造器仍优先，由其负责解释列声明。自动建表／变更支持从固定精度放宽为无约束数值，不自动将无约束列收窄为固定精度。未开启时按固定精度构造；`precision=0` 保持由 ORM 推断的语义，不能代替显式无约束声明。
 
-`Dialect.buildJsonValue(expression, path)` 返回可组合的 JSON 文本标量片段，与 JSON 值条件共用路径校验及参数绑定，供 SELECT、JOIN 或 COALESCE 使用。表达式由调用方从可信元数据生成；路径不拼入 SQL，不要求改变原有文本列的存储类型。PostgreSQL、MySQL、Oracle 和 SQL Server 使用各自既有 JSON 提取器，未支持的方言明确拒绝。
+JSON 文本标量使用既有 `FunctionFragmentBuilder` 扩展点：从列元数据查找 `FunctionFragmentBuilder.createFeatureId(JsonTermType.value)`，以 `opts.path` 指定路径。PostgreSQL、MySQL、Oracle 和 SQL Server 的 schema 注册函数，与各自 JSON 条件算子共用提取器、路径校验和参数绑定；文本 JSON 列无需改变存储类型。可用于标准 SELECT／排序函数及 SELECT、JOIN、COALESCE 的表达式组合；缺少所需函数时明确报告能力缺失。
+
+LIKE 的 `literal` 选项由既有 `LikeTermFragmentBuilder` 处理参数中的字面通配符，使用 `!` 转义并输出对应 ESCAPE 子句；`startWith`／`endWith` 在转义后添加两侧通配符。SQL Server 通过条件构造器处理额外的 `[`，原 LIKE 模式和 reversal 行为保持。显式 NULL 顺序由排序 Feature 解释 `opts.nulls=first/last`：通用实现使用 CASE，PostgreSQL 表注册原生 NULLS 排序实现；方向、函数参数与关联列解析沿用标准排序入口。
 
 可选的 `DerivedQueryFragmentBuilder` Feature 接收纯 SELECT，供调用方继续包裹派生表括号和别名。通过表元数据的 `findFeature(DerivedQueryFragmentBuilder.ID)` 查找，沿表、schema、数据库的既有优先级扩展或覆盖，无需继承 Dialect；未注册时保留原查询。PostgreSQL schema 注册独立实现，使用查询层和 `OFFSET 0` 避免投影合并，兼容不支持 `AS MATERIALIZED` 的版本。调用前应在输入查询内应用来源范围和权限；这是当前派生表位置的优化偏好，不保证物化或多个引用只计算一次，不应应用于依赖外层条件下推的大结果集。
 
