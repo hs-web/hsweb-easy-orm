@@ -63,6 +63,8 @@ List<Map<String,Object>> dataList= operator.dml().query()
 
 `Dialect.buildJsonValue(expression, path)` 返回可组合的 JSON 文本标量片段，与 JSON 值条件共用路径校验及参数绑定，供 SELECT、JOIN 或 COALESCE 使用。表达式由调用方从可信元数据生成；路径不拼入 SQL，不要求改变原有文本列的存储类型。PostgreSQL、MySQL、Oracle 和 SQL Server 使用各自既有 JSON 提取器，未支持的方言明确拒绝。
 
+`Dialect.buildDerivedQuery(query, preferProjectionBoundary)` 接收纯 SELECT，供调用方继续包裹派生表括号和别名。对于反复消费的计算投影，可先在查询内应用来源范围和权限，再请求优先保留投影边界。默认或未适配方言保持原查询；PostgreSQL 使用独立查询层和 `OFFSET 0` 避免投影合并，也兼容不支持 `AS MATERIALIZED` 的版本。这只是当前派生表位置的优化偏好，不保证物化或多个引用只计算一次；不应应用于必须依赖外层条件下推的大结果集。
+
 列 codec 可以将值编码为 `NativeSql`：DML 写入器通过 `SqlFragments.encodeValue(column, value)` 编码普通值、保留显式 SQL，再由 `AppendableSqlFragments.addValue(value)` 统一追加表达式及参数或普通占位符。列参与、默认值、方言语法和更新策略由各写入器负责；批量 INSERT 保留行参数数组复用，Oracle 保留 CLOB 空值处理，MERGE 保留显式 SQL 能力限制。PostgreSQL 原生 JSON/JSONB 将 SQL NULL 编码为 `null` 表达式，避免 R2DBC 按 String 绑定空值；其他 JSON 类型保留原有空参数绑定，JSON 文档 `"null"` 仍是非空文本。Java null 在 UPDATE 中仍表示省略，显式清空使用 `NullValue`；原生 upsert 的 COALESCE 保留旧值语义保持不变，不能替代 UPDATE 的显式清空。
 
 逐行 INSERT（`MultiInsertSqlBuilder`）按输入列的原始位置读取行值和函数配置，过滤未知或不可插入列不改变其他列的对应关系。函数片段替代该列的原值，不再执行普通值编码或运行时默认值；普通列继续处理缺少的行值、默认值和显式 SQL。回归验证覆盖过滤列、函数位置及短行与表达式的组合，集中运行 INSERT、UPDATE、结果映射和原生 JSON 用例。

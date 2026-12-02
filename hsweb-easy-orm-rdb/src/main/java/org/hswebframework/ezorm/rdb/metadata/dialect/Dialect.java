@@ -77,6 +77,15 @@ public interface Dialect extends Feature {
         throw new UnsupportedOperationException("JSON scalar expressions are not supported by " + getId());
     }
 
+    /**
+     * 构造用作派生表的纯 SELECT 查询。优先保留投影边界可减少表达式被展开到消费方后的重复计算。
+     * 这是优化偏好，不保证物化或跨引用只执行一次；未适配的方言保持原查询。
+     * 调用方应先在查询内应用范围和权限条件，外层仍负责派生表括号与别名。
+     */
+    default SqlFragments buildDerivedQuery(SqlFragments query, boolean preferProjectionBoundary) {
+        return query;
+    }
+
     default String quote(String keyword, boolean changeCase) {
         if (keyword.startsWith(getQuoteStart()) && keyword.endsWith(getQuoteEnd())) {
             return keyword;
