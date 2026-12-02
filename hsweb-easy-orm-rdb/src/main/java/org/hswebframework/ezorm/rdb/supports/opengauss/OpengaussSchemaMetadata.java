@@ -21,6 +21,8 @@ public class OpengaussSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new PostgresqlIndexMetadataParser(this));
         addFeature(Dialect.POSTGRES);
         addFeature(new JsonValueFunctionFragmentBuilder(PostgresqlJsonTermFragmentBuilder.value));
+        addFeature(org.hswebframework.ezorm.rdb.supports.postgres.PostgresqlJsonTermFragmentBuilder.contains);
+        addFeature(org.hswebframework.ezorm.rdb.supports.postgres.PostgresqlJsonTermFragmentBuilder.notContains);
 
         addFeature(new CompositeExceptionTranslation()
                 .add(FeatureUtils.r2dbcIsAlive(), () -> PostgresqlR2DBCExceptionTranslation.of(this))

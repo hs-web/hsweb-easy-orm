@@ -21,6 +21,8 @@ public class MysqlSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new MysqlTableMetadataParser(this));
         addFeature(Dialect.MYSQL);
         addFeature(new JsonValueFunctionFragmentBuilder(MysqlJsonTermFragmentBuilder.value));
+        addFeature(MysqlJsonTermFragmentBuilder.contains);
+        addFeature(MysqlJsonTermFragmentBuilder.notContains);
         addFeature(new CompositeExceptionTranslation()
                            .add(FeatureUtils.r2dbcIsAlive(), () -> MysqlR2DBCExceptionTranslation.of(this))
                            .add(MysqlJDBCExceptionTranslation.of(this))

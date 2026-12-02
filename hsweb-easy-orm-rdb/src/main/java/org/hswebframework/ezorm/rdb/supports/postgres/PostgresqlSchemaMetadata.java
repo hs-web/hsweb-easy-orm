@@ -27,6 +27,8 @@ public class PostgresqlSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new PostgresqlIndexMetadataParser(this));
         addFeature(Dialect.POSTGRES);
         addFeature(new JsonValueFunctionFragmentBuilder(PostgresqlJsonTermFragmentBuilder.value));
+        addFeature(PostgresqlJsonTermFragmentBuilder.contains);
+        addFeature(PostgresqlJsonTermFragmentBuilder.notContains);
 
         addFeature(new CompositeExceptionTranslation()
                 .add(FeatureUtils.r2dbcIsAlive(), () -> PostgresqlR2DBCExceptionTranslation.of(this))

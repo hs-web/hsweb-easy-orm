@@ -19,6 +19,8 @@ public class SqlServerSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new SqlServerIndexMetadataParser(this));
         addFeature(Dialect.MSSQL);
         addFeature(new JsonValueFunctionFragmentBuilder(SqlServerJsonTermFragmentBuilder.value));
+        addFeature(SqlServerJsonTermFragmentBuilder.contains);
+        addFeature(SqlServerJsonTermFragmentBuilder.notContains);
         addFeature(new SqlServerQuerySqlBuilder(this));
         addFeature(new SqlServerLikeTermFragmentBuilder(false));
         addFeature(new NotFillOrNullFragmentBuilder(new SqlServerLikeTermFragmentBuilder(true)));

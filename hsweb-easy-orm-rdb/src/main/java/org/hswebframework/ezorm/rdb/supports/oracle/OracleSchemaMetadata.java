@@ -17,6 +17,8 @@ public class OracleSchemaMetadata extends RDBSchemaMetadata {
 
         addFeature(Dialect.ORACLE);
         addFeature(new JsonValueFunctionFragmentBuilder(OracleJsonTermFragmentBuilder.value));
+        addFeature(OracleJsonTermFragmentBuilder.contains);
+        addFeature(OracleJsonTermFragmentBuilder.notContains);
     }
 
     @Override
