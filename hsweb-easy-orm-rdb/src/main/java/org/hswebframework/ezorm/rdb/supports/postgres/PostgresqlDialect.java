@@ -26,13 +26,6 @@ import java.util.StringJoiner;
  */
 public class PostgresqlDialect extends DefaultDialect {
     @Override
-    public SqlFragments buildDerivedQuery(SqlFragments query, boolean preferProjectionBoundary) {
-        if (!preferProjectionBoundary) return query;
-        // OFFSET 0 保留投影边界，也兼容不支持 AS MATERIALIZED 的旧版本。
-        return new BatchSqlFragments().addSql("select * from (").add(query).addSql(") projected_ offset 0");
-    }
-
-    @Override
     public SqlFragments buildOrderBy(SqlFragments expression, boolean descending, Boolean nullsFirst) {
         BatchSqlFragments result = new BatchSqlFragments();
         result.add(expression).addSql(descending ? "desc" : "asc");

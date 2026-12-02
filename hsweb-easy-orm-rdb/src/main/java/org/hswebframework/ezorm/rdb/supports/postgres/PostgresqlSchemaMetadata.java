@@ -18,6 +18,7 @@ public class PostgresqlSchemaMetadata extends RDBSchemaMetadata {
     public PostgresqlSchemaMetadata(String name) {
         super(name);
         addFeature(new PostgresqlPaginator());
+        addFeature(PostgresqlDerivedQueryFragmentBuilder.INSTANCE);
         addFeature(PostgresqlDropIndexSqlBuilder.INSTANCE);
         addFeature(new PostgresqlAlterTableSqlBuilder());
 
