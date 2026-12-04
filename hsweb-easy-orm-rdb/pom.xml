@@ -165,50 +165,75 @@
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
                 <version>3.2.5</version>
+                <configuration>
+                    <forkCount>1</forkCount>
+                </configuration>
+                <executions>
+                    <!-- Preserve the original drivers and SCRAM 2.x in the default test JVM. -->
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <excludedGroups>org.hswebframework.ezorm.rdb.supports.kingbaseES.KingbaseTestCategory</excludedGroups>
+                        </configuration>
+                    </execution>
+                    <!-- Run Kingbase with SCRAM 3.x in a separate test JVM. -->
+                    <execution>
+                        <id>kingbase-test</id>
+                        <phase>test</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <groups>org.hswebframework.ezorm.rdb.supports.kingbaseES.KingbaseTestCategory</groups>
+                            <reportsDirectory>${project.build.directory}/surefire-reports/kingbase</reportsDirectory>
+                            <classpathDependencyExcludes>
+                                <classpathDependencyExclude>com.ongres.scram:client</classpathDependencyExclude>
+                                <classpathDependencyExclude>com.ongres.scram:common</classpathDependencyExclude>
+                                <classpathDependencyExclude>com.ongres.stringprep:*</classpathDependencyExclude>
+                            </classpathDependencyExcludes>
+                            <additionalClasspathDependencies>
+                                <additionalClasspathDependency>
+                                    <groupId>com.github.zz97523</groupId>
+                                    <artifactId>r2dbc-kingbase</artifactId>
+                                    <version>main-e57f36d3b2-1</version>
+                                    <!-- Use the project's existing R2DBC, Reactor and Netty dependencies. -->
+                                    <exclusions>
+                                        <exclusion>
+                                            <groupId>io.r2dbc</groupId>
+                                            <artifactId>*</artifactId>
+                                        </exclusion>
+                                        <exclusion>
+                                            <groupId>io.projectreactor</groupId>
+                                            <artifactId>*</artifactId>
+                                        </exclusion>
+                                        <exclusion>
+                                            <groupId>io.projectreactor.netty</groupId>
+                                            <artifactId>*</artifactId>
+                                        </exclusion>
+                                        <exclusion>
+                                            <groupId>io.netty</groupId>
+                                            <artifactId>*</artifactId>
+                                        </exclusion>
+                                    </exclusions>
+                                </additionalClasspathDependency>
+                            </additionalClasspathDependencies>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- Generate coverage after both test executions. -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
             </plugin>
         </plugins>
     </build>
 
-    <profiles>
-        <profile>
-            <id>kingbase-r2dbc</id>
-            <activation>
-                <property>
-                    <name>!kingbase.r2dbc.disabled</name>
-                </property>
-            </activation>
-            <properties>
-                <kingbase.r2dbc.driver.version>main-e57f36d3b2-1</kingbase.r2dbc.driver.version>
-            </properties>
-            <dependencies>
-                <dependency>
-                    <groupId>com.github.zz97523</groupId>
-                    <artifactId>r2dbc-kingbase</artifactId>
-                    <version>${kingbase.r2dbc.driver.version}</version>
-                    <optional>true</optional>
-                </dependency>
-                <!-- Retain PostgreSQL API classes while Kingbase uses SCRAM 3.x.
-                     Disable this profile for native PostgreSQL SCRAM authentication. -->
-                <dependency>
-                    <groupId>org.postgresql</groupId>
-                    <artifactId>r2dbc-postgresql</artifactId>
-                    <version>1.0.7.RELEASE</version>
-                    <optional>true</optional>
-                    <exclusions>
-                        <exclusion>
-                            <groupId>com.ongres.scram</groupId>
-                            <artifactId>client</artifactId>
-                        </exclusion>
-                    </exclusions>
-                </dependency>
-            </dependencies>
-            <repositories>
-                <repository>
-                    <id>jitpack</id>
-                    <url>https://jitpack.io</url>
-                </repository>
-            </repositories>
-        </profile>
-    </profiles>
+    <repositories>
+        <repository>
+            <id>jitpack</id>
+            <url>https://jitpack.io</url>
+        </repository>
+    </repositories>
 
 </project>

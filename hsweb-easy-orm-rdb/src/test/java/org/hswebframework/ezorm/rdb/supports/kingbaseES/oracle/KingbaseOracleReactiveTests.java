@@ -1,11 +1,15 @@
 package org.hswebframework.ezorm.rdb.supports.kingbaseES.oracle;
 
+import org.hswebframework.ezorm.rdb.supports.kingbaseES.KingbaseTestCategory;
+import org.junit.experimental.categories.Category;
+
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.supports.BasicReactiveTests;
 
+@Category(KingbaseTestCategory.class)
 public class KingbaseOracleReactiveTests extends BasicReactiveTests {
 
     @Override
