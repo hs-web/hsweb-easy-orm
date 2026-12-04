@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.supports.json.JsonValueFunctionFragmentBuilder;
 
 public class OracleSchemaMetadata extends RDBSchemaMetadata {
 
@@ -15,6 +16,9 @@ public class OracleSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new OracleAlterTableSqlBuilder());
 
         addFeature(Dialect.ORACLE);
+        addFeature(new JsonValueFunctionFragmentBuilder(OracleJsonTermFragmentBuilder.value));
+        addFeature(OracleJsonTermFragmentBuilder.contains);
+        addFeature(OracleJsonTermFragmentBuilder.notContains);
     }
 
     @Override

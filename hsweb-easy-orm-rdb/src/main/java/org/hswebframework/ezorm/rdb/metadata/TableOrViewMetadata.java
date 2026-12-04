@@ -180,7 +180,7 @@ public interface TableOrViewMetadata extends ObjectMetadata, FeatureSupportedMet
         }
         RDBSchemaMetadata schema = getSchema();
         if (schema != null) {
-            return schema.findFeatureOrElse(id, null);
+            return schema.findFeatureOrElse(id, orElse);
         }
         return orElse == null ? null : orElse.get();
     }

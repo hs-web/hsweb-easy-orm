@@ -25,6 +25,7 @@ import java.util.StringJoiner;
  * @since 3.0
  */
 public class PostgresqlDialect extends DefaultDialect {
+
     @Override
     protected String buildExactStringType(String dataType) {
         // The deterministic database collation preserves exact equality and existing join indexes.
@@ -199,4 +200,6 @@ public class PostgresqlDialect extends DefaultDialect {
     public String getName() {
         return "PostgreSQL";
     }
+
+
 }

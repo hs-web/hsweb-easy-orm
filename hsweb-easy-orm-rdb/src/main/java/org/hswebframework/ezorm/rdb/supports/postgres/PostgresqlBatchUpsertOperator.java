@@ -24,6 +24,7 @@ import java.util.stream.Collectors;
 
 @SuppressWarnings("all")
 public class PostgresqlBatchUpsertOperator implements SaveOrUpdateOperator {
+    @Override public boolean supportsUpdateNulls() { return true; }
 
     private RDBTableMetadata table;
 
@@ -107,12 +108,14 @@ public class PostgresqlBatchUpsertOperator implements SaveOrUpdateOperator {
         private boolean doNoThingOnConflict;
 
         private List<Term> where;
+        private boolean updateNulls;
 
         public PostgresqlUpsertOperatorParameter(UpsertOperatorParameter parameter) {
             doNoThingOnConflict = parameter.isDoNothingOnConflict();
             setColumns(parameter.toInsertColumns());
             setValues(parameter.getValues());
             where = parameter.getWhere();
+            updateNulls = parameter.isUpdateNulls();
         }
 
     }
@@ -206,20 +209,19 @@ public class PostgresqlBatchUpsertOperator implements SaveOrUpdateOperator {
                 sql.addSql(columnMetadata.getQuoteName())
                    .add(SqlFragments.EQUAL);
 
-                sql.addSql(
-                    "coalesce(", columnMetadata.getFullName("excluded"), ",", columnMetadata.getFullName(), ")"
-                );
+                if (!((PostgresqlUpsertOperatorParameter) parameter).updateNulls) {
+                    sql.addSql("coalesce(", columnMetadata.getFullName("excluded"), ",", columnMetadata.getFullName(), ")");
+                } else sql.addSql(columnMetadata.getFullName("excluded"));
                 // sql.addSql(columnMetadata.getFullName("excluded"));
             }
             if (!more) {
                 sql.addSql("nothing");
             } else {
-                // FIXME: 2021/4/15 实现类似 table._time>excluded._time的条件控制功能
                 List<Term> where = ((PostgresqlUpsertOperatorParameter) parameter).where;
                 if (CollectionUtils.isNotEmpty(where)) {
-                    SqlFragments fragments = SimpleTermsFragmentBuilder.instance().createTermFragments(table, where);
+                    SqlFragments fragments = SimpleTermsFragmentBuilder.qualified().createTermFragments(table, where);
                     if (fragments.isNotEmpty()) {
-                        sql.add(SqlFragments.WHERE).addFragments(fragments);
+                        sql.add(SqlFragments.WHERE).addSql("(").addFragments(fragments).addSql(")");
                     }
                 }
             }

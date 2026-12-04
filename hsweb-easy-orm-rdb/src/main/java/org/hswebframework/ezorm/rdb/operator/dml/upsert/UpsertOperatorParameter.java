@@ -24,6 +24,7 @@ public class UpsertOperatorParameter {
     private boolean doNothingOnConflict = false;
 
     private boolean nativeConflict = false;
+    private boolean updateNulls;
 
     @SuppressWarnings("all")
     public Set<InsertColumn> toInsertColumns() {

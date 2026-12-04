@@ -15,6 +15,12 @@ import java.util.List;
 public class SimpleTermsFragmentBuilder extends AbstractTermsFragmentBuilder<TableOrViewMetadata> {
 
     private static final SimpleTermsFragmentBuilder INSTANCE = new SimpleTermsFragmentBuilder();
+    private static final SimpleTermsFragmentBuilder QUALIFIED = new SimpleTermsFragmentBuilder() {
+        @Override
+        protected SqlFragments createTermFragments(TableOrViewMetadata table, Term term) {
+            return SimpleTermsFragmentBuilder.createByTable(table, term, true);
+        }
+    };
 
     private SimpleTermsFragmentBuilder() {
 
@@ -23,6 +29,9 @@ public class SimpleTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Tab
     public static SimpleTermsFragmentBuilder instance() {
         return INSTANCE;
     }
+
+    /** 多个关系同时可见时使用表限定列，避免同名列歧义。 */
+    public static SimpleTermsFragmentBuilder qualified() { return QUALIFIED; }
 
     @Override
     public SqlFragments createTermFragments(TableOrViewMetadata parameter, List<Term> terms) {
@@ -35,6 +44,10 @@ public class SimpleTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Tab
     }
 
     public static SqlFragments createByTable(TableOrViewMetadata table, Term term) {
+        return createByTable(table, term, false);
+    }
+
+    private static SqlFragments createByTable(TableOrViewMetadata table, Term term, boolean qualified) {
         String columnName = term.getColumn();
         if (columnName == null) {
             if (term.getValue() instanceof NativeSql) {
@@ -70,7 +83,7 @@ public class SimpleTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Tab
 
         if (builder != null) {
             return builder
-                .createFragments(column.getQuoteName(), column, term);
+                .createFragments(qualified ? column.getFullName() : column.getQuoteName(), column, term);
         }
 
         return EmptySqlFragments.INSTANCE;

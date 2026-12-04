@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.supports.mssql;
 
+
 import org.hswebframework.ezorm.rdb.metadata.DataType;
 import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.dialect.DefaultDialect;
@@ -15,6 +16,7 @@ import java.sql.JDBCType;
  * @author zhouhao
  */
 public class SqlServerDialect extends DefaultDialect {
+
 
     public SqlServerDialect() {
         super();
@@ -90,4 +92,6 @@ public class SqlServerDialect extends DefaultDialect {
     public String getName() {
         return "Microsoft MSSQL Server";
     }
+
+
 }

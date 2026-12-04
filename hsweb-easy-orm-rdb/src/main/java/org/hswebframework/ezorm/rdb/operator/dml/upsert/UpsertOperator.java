@@ -77,6 +77,9 @@ public abstract class UpsertOperator {
      */
     public abstract UpsertOperator doNothingOnConflict(boolean doNothing);
 
+    /** 完整快照可显式开启NULL覆盖；默认仍按非空字段更新。 */
+    public UpsertOperator updateNulls(boolean enabled) { throw new UnsupportedOperationException(); }
+
     /**
      * Explicitly select native database conflict handling when the dialect normally uses a
      * conservative fallback. MySQL can then use a multi-row INSERT with secondary unique

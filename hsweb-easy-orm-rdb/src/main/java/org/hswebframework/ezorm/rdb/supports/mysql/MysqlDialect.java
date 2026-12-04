@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.supports.mysql;
 
+
 import org.hswebframework.ezorm.rdb.metadata.DataType;
 import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.LiteralDataType;
@@ -95,4 +96,6 @@ public class MysqlDialect extends DefaultDialect {
     public String getName() {
         return "Mysql";
     }
+
+
 }

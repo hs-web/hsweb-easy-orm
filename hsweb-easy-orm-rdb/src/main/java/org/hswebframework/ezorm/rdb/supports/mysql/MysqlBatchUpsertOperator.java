@@ -28,6 +28,7 @@ import java.util.stream.Collectors;
 
 @SuppressWarnings("all")
 public class MysqlBatchUpsertOperator implements SaveOrUpdateOperator {
+    @Override public boolean supportsUpdateNulls() { return true; }
 
     private RDBTableMetadata table;
 
@@ -74,10 +75,7 @@ public class MysqlBatchUpsertOperator implements SaveOrUpdateOperator {
     @Override
     public SaveResultOperator execute(UpsertOperatorParameter parameter) {
         UpsertOperatorParameter upsertParameter = UpsertOperatorParameters.ensureRuntimeDefaultPrimaryKey(parameter, table);
-        if (upsertParameter.isNativeConflict() && CollectionUtils.isNotEmpty(upsertParameter.getWhere())) {
-            throw new UnsupportedOperationException("MySQL native upsert does not support update predicates");
-        }
-        if (!upsertParameter.isNativeConflict() && doFallback()) {
+        if (CollectionUtils.isNotEmpty(upsertParameter.getWhere()) || !upsertParameter.isNativeConflict() && doFallback()) {
             return fallback.execute(upsertParameter);
         }
         return new MysqlSaveResultOperator(() -> builder
@@ -87,9 +85,11 @@ public class MysqlBatchUpsertOperator implements SaveOrUpdateOperator {
     class MysqlUpsertOperatorParameter extends InsertOperatorParameter {
 
         private boolean doNoThingOnConflict;
+        private boolean updateNulls;
 
         public MysqlUpsertOperatorParameter(UpsertOperatorParameter parameter) {
             doNoThingOnConflict = parameter.isDoNothingOnConflict();
+            updateNulls = parameter.isUpdateNulls();
             setColumns(parameter.toInsertColumns());
             setValues(parameter.getValues());
         }
@@ -133,10 +133,6 @@ public class MysqlBatchUpsertOperator implements SaveOrUpdateOperator {
 
             ((MysqlUpsertOperatorParameter) parameter).doNoThingOnConflict |= isDoNoThing(parameter.getColumns());
 
-            if (((MysqlUpsertOperatorParameter) parameter).doNoThingOnConflict) {
-                return fragments.addSql("insert ignore into")
-                                .addSql(table.getFullName());
-            }
             return super.beforeBuild(parameter, fragments);
         }
 
@@ -149,7 +145,9 @@ public class MysqlBatchUpsertOperator implements SaveOrUpdateOperator {
         protected AppendableSqlFragments afterBuild(Set<InsertColumn> columns, InsertOperatorParameter parameter, AppendableSqlFragments sql) {
 
             if (((MysqlUpsertOperatorParameter) parameter).doNoThingOnConflict) {
-                return sql;
+                // 只忽略唯一键冲突，不能用INSERT IGNORE吞掉截断、类型和约束错误。
+                var identity = table.getColumnNow(columns.iterator().next().getColumn()).getQuoteName();
+                return sql.add(PREFIX).addSql(identity, "=", identity);
             }
             sql.add(PREFIX);
 
@@ -176,9 +174,11 @@ public class MysqlBatchUpsertOperator implements SaveOrUpdateOperator {
                 more = true;
                 sql.addSql(columnMetadata.getQuoteName())
                    .add(SqlFragments.EQUAL);
-                sql.addSql(
-                        "coalesce(", "VALUES(", columnMetadata.getQuoteName(), ")", ",", columnMetadata.getFullName(), ")"
-                );
+                if (!((MysqlUpsertOperatorParameter) parameter).updateNulls) {
+                    sql.addSql("coalesce(", "VALUES(", columnMetadata.getQuoteName(), ")", ",", columnMetadata.getFullName(), ")");
+                } else {
+                    sql.addSql("VALUES(", columnMetadata.getQuoteName(), ")");
+                }
             }
 
             return sql;

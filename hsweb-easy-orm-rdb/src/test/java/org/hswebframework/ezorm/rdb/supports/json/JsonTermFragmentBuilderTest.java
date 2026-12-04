@@ -97,6 +97,23 @@ public class JsonTermFragmentBuilderTest {
         Assert.assertEquals(Arrays.asList("a", "0", "name"), JsonPathUtils.segments("$.a[0].name"));
     }
 
+    @Test
+    public void textColumnsReuseSchemaJsonContainmentFeatures() {
+        for (RDBSchemaMetadata schema : Arrays.asList(new PostgresqlSchemaMetadata("public"), new MysqlSchemaMetadata("test"),
+            new OracleSchemaMetadata("PUBLIC"), new org.hswebframework.ezorm.rdb.supports.mssql.SqlServerSchemaMetadata("dbo"),
+            new org.hswebframework.ezorm.rdb.supports.opengauss.OpengaussSchemaMetadata("public"))) {
+            RDBTableMetadata table = schema.newTable("text_model");
+            RDBColumnMetadata column = table.newColumn(); column.setName("data");
+            column.setJdbcType(java.sql.JDBCType.VARCHAR, String.class); table.addColumn(column);
+            Assert.assertFalse(JsonDataType.isJson(column));
+            for (String operator : Arrays.asList(JsonTermType.contains, JsonTermType.notContains)) {
+                SqlRequest request = create(column, Term.of("data", operator, Collections.singletonMap("name", "JetLinks"))).toRequest();
+                Assert.assertFalse(request.getSql().isBlank());
+                Assert.assertTrue(request.getParameters().length > 0);
+            }
+        }
+    }
+
     private SqlFragments create(RDBColumnMetadata column, Term term) {
         TermFragmentBuilder builder = column
             .findFeature(TermFragmentBuilder.createFeatureId(term.getTermType()))

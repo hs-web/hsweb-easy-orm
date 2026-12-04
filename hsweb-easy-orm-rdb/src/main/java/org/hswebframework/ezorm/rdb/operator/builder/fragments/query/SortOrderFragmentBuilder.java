@@ -1,9 +1,11 @@
 package org.hswebframework.ezorm.rdb.operator.builder.fragments.query;
 
 import lombok.AllArgsConstructor;
+import lombok.AccessLevel;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.TableOrViewMetadata;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.EmptySqlFragments;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.PrepareSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.function.FunctionFragmentBuilder;
@@ -17,10 +19,14 @@ import static java.util.Optional.*;
  * Builds ordering for the current query, resolving joined columns through the parameter's
  * table bindings and schema fallback. It does not add joins or modify shared metadata.
  */
-@AllArgsConstructor(staticName = "of")
+@AllArgsConstructor(access = AccessLevel.PROTECTED)
 public class SortOrderFragmentBuilder implements QuerySqlFragmentBuilder {
 
     private TableOrViewMetadata metadata;
+
+    public static SortOrderFragmentBuilder of(TableOrViewMetadata metadata) {
+        return new SortOrderFragmentBuilder(metadata);
+    }
 
     @Override
     public SqlFragments createFragments(QueryOperatorParameter parameter) {
@@ -80,10 +86,21 @@ public class SortOrderFragmentBuilder implements QuerySqlFragmentBuilder {
                 .map(builder -> builder.create(fullName, column, order))
                 .orElseGet(() -> PrepareSqlFragments.of().addSql(fullName));
 
-        return PrepareSqlFragments
-                .of()
-                .addFragments(fragments)
-                .addSql(order.getOrder().name());
+        Object nulls = order.getOpts() == null ? null : order.getOpts().get("nulls");
+        if (nulls != null && !"first".equals(nulls) && !"last".equals(nulls)) {
+            throw new IllegalArgumentException("nulls must be first or last");
+        }
+        return createOrder(fragments, order, nulls == null ? null : "first".equals(nulls));
+    }
+
+    /** 默认使用标准 CASE；数据库可通过排序 Feature 提供等价原生实现。 */
+    protected SqlFragments createOrder(SqlFragments expression, SortOrder order, Boolean nullsFirst) {
+        BatchSqlFragments result = new BatchSqlFragments();
+        if (nullsFirst != null) {
+            result.addSql("case when").add(expression).addSql("is null then", nullsFirst ? "0" : "1",
+                "else", nullsFirst ? "1" : "0", "end,");
+        }
+        return result.add(expression).addSql(order.getOrder().name());
     }
 
 

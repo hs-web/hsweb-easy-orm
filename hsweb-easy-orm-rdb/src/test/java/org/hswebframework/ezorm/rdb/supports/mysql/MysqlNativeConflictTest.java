@@ -57,12 +57,19 @@ public class MysqlNativeConflictTest {
     }
 
     @Test
-    public void nativeModeRejectsUnsupportedUpdatePredicate() {
+    public void nativeModeFallsBackWithUpdatePredicateAndIdentity() {
         Fixture fixture = new Fixture();
         UpsertOperator upsert = fixture.upsert().nativeConflict(true).columns("id", "code", "value")
-                                          .values("1", "c1", "v1").where(where -> where.and("value", "eq", "old"));
-        assertThrows(UnsupportedOperationException.class, upsert::execute);
-        assertTrue(fixture.executor.requests.isEmpty());
+                                          .values("1", "c1", "v1")
+                                          .where(where -> where.and("value", "eq", "old").or("code", "eq", "allowed"));
+        assertEquals(1, upsert.execute().sync().getUpdated());
+        assertEquals(1, fixture.executor.requests.size());
+        SqlRequest request = fixture.executor.requests.get(0);
+        String sql = request.getSql();
+        assertTrue(sql, sql.startsWith("update"));
+        assertFalse(sql, sql.contains("on duplicate key update"));
+        assertTrue(sql, sql.matches("(?s).*where\\s*\\(.*`value`\\s*=\\s*\\?.*or.*`code`\\s*=\\s*\\?.*\\)\\s+and\\s+.*`id`\\s*=\\s*\\?.*"));
+        assertArrayEquals(new Object[]{"c1", "v1", "old", "allowed", "1"}, request.getParameters());
     }
 
     private static final class Fixture {
