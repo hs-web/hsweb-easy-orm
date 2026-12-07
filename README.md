@@ -51,6 +51,18 @@ List<Map<String,Object>> dataList= operator.dml().query()
 不按部分主键更新已有数据。Oracle／SQL Server 的 MERGE 实现遇到复合主键或附加 WHERE 时复用通用路径，
 使条件参与实际更新。该路径可能执行存在性查询，SaveResult 按实际新增／更新分别计数。
 
+`upsert.updateIfNewer("revision", "sequence")` 按声明顺序进行字典序比较，仅在传入值较新或相等时更新；
+相等允许更正，已有 NULL 排在非空值之前，传入排序值必须非空且对应可更新、实际提供的列。
+排序列不能是主键、忽略更新列或函数赋值列。以下分流仅对显式设置排序列的调用生效；
+未设置排序列（包括空列表）时仍走原执行路径，保留原NULL选项分流及SaveResult计数口径。
+有序请求的排序条件与更新在同一 SQL 中执行，
+PostgreSQL、openGauss 的批量冲突更新使用原生 WHERE；Oracle 使用 MERGE 更新分支的 WHERE，
+SQL Server 使用 WHEN MATCHED AND，匹配 ON 只判断记录身份。MERGE 仅在现有单主键且无附加 WHERE 的形态使用原生路径，
+其他形态复用通用条件更新，不丢失调用方条件。MySQL 及其兼容模式继续使用通用路径，避免条件赋值仍触发 UPDATE 的语义差异。
+未声明支持的 provider 同样回到既有逐行更新路径；有序请求按完整主键识别记录，不承诺额外唯一键的原生冲突行为。
+无法识别记录主键时拒绝有序回退；显式 `nativeConflict(true)` 与未支持的有序更新组合也明确拒绝，不静默切换冲突目标。
+该接口不改变默认 upsert 行为，也不新增并发首次插入的重试或锁策略；冲突仍按原异常报告。
+
 建议配合[hsweb4](https://github.com/hs-web/hsweb-framework/tree/4.0.x)使用.
 
 ## 版本分支

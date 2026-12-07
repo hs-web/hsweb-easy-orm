@@ -30,5 +30,7 @@ public interface SaveOrUpdateOperator extends Feature {
     SaveResultOperator execute(UpsertOperatorParameter parameter);
     /** 未声明完整快照NULL覆盖能力的provider使用既有通用批量实现。 */
     default boolean supportsUpdateNulls() { return false; }
+    /** 有序请求须保留全部选项（包括NULL覆盖）；不能处理的形态必须回退或拒绝。与旧NULL覆盖分流独立。 */
+    default boolean supportsOrderedUpdate() { return false; }
 
 }

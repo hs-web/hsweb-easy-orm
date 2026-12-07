@@ -35,6 +35,7 @@ import java.util.stream.Collectors;
 
 public class DefaultSaveOrUpdateOperator implements SaveOrUpdateOperator {
     @Override public boolean supportsUpdateNulls() { return true; }
+    @Override public boolean supportsOrderedUpdate() { return true; }
 
     private final RDBTableMetadata table;
 
@@ -86,7 +87,11 @@ public class DefaultSaveOrUpdateOperator implements SaveOrUpdateOperator {
 
     protected Upsert createUpsert(UpsertOperatorParameter parameter) {
         parameter = UpsertOperatorParameters.ensureRuntimeDefaultPrimaryKey(parameter, table);
-        boolean conditional = !parameter.getWhere().isEmpty()
+        UpsertOrder.validate(parameter, table);
+        if (!parameter.getUpdateOrder().isEmpty() && getIdColumn() == null) {
+            throw new UnsupportedOperationException("ordered update fallback requires a primary key");
+        }
+        boolean conditional = !parameter.getWhere().isEmpty() || !parameter.getUpdateOrder().isEmpty()
             || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() > 1;
         boolean updateNulls = parameter.isUpdateNulls();
         boolean doNothing = parameter.isDoNothingOnConflict();
@@ -160,6 +165,9 @@ public class DefaultSaveOrUpdateOperator implements SaveOrUpdateOperator {
                         .filter(RDBColumnMetadata::isPrimaryKey).anyMatch(key -> !incoming.containsKey(key.getName()))) {
                         insertParameter.getValues().add(value);
                         continue;
+                    }
+                    if (!doNothing && !parameter.getUpdateOrder().isEmpty()) {
+                        where.add(UpsertOrder.condition(parameter, table, incoming));
                     }
                     boolean queryOnly = doNothing || updateParameter.getColumns().isEmpty();
                     SqlRequest updateSql;

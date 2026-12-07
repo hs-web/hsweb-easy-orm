@@ -35,6 +35,8 @@ import java.util.stream.Collectors;
 @SuppressWarnings("all")
 public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
 
+    @Override public boolean supportsOrderedUpdate() { return true; }
+
     private final RDBTableMetadata table;
 
     private final UpsertBatchInsertSqlBuilder builder;
@@ -51,8 +53,10 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
 
     @Override
     public SaveResultOperator execute(org.hswebframework.ezorm.rdb.operator.dml.upsert.UpsertOperatorParameter parameter) {
-        if (!parameter.getWhere().isEmpty()
-            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() > 1) {
+        UpsertOrder.validate(parameter, table);
+        long primaryKeys = table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count();
+        if (!parameter.getWhere().isEmpty() || primaryKeys > 1
+            || !parameter.getUpdateOrder().isEmpty() && primaryKeys != 1) {
             return DefaultSaveOrUpdateOperator.of(table).execute(parameter);
         }
         if (idColumn == null) {
@@ -91,6 +95,8 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
         upsertParameter.setColumns(new LinkedHashSet<>(parameter.getColumns()));
         upsertParameter.setWhere(parameter.getWhere());
         upsertParameter.setDoNothingOnConflict(parameter.isDoNothingOnConflict());
+        upsertParameter.setUpdateNulls(parameter.isUpdateNulls());
+        upsertParameter.getUpdateOrder().addAll(parameter.getUpdateOrder());
 
         InsertOperatorParameter insertParameter = createInsertParameter(parameter, idIndex);
 
@@ -204,12 +210,16 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
         private boolean doNoThingOnConflict;
 
         private List<Term> where;
+        private boolean updateNulls;
+        private List<String> updateOrder;
 
         public UpsertOperatorParameter(org.hswebframework.ezorm.rdb.operator.dml.upsert.UpsertOperatorParameter parameter) {
             doNoThingOnConflict = parameter.isDoNothingOnConflict();
             setColumns(parameter.toInsertColumns());
             setValues(parameter.getValues());
             where = parameter.getWhere();
+            updateNulls = !parameter.getUpdateOrder().isEmpty() && parameter.isUpdateNulls();
+            updateOrder = new ArrayList<>(parameter.getUpdateOrder());
         }
 
     }
@@ -441,15 +451,18 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
                     if (updateIndex > 0) {
                         update.addSql(",");
                     }
-                    update.addSql(tColumn,
-                                  "=", "coalesce(" + t2Column + "," + tColumn + ")");
+                    update.addSql(tColumn, "=", upsertParameter.updateNulls ? t2Column : "coalesce(" + t2Column + "," + tColumn + ")");
 
                     updateIndex++;
                 }
             }
 
             if (update.isNotEmpty() && !upsertParameter.doNoThingOnConflict) {
-                fragments.addSql("when matched then update set");
+                fragments.addSql("when matched");
+                if (!upsertParameter.updateOrder.isEmpty()) {
+                    fragments.addSql("and").addFragments(UpsertOrder.nativeCondition(table, upsertParameter.updateOrder, "t", "t2"));
+                }
+                fragments.addSql("then update set");
                 fragments.addFragments(update);
             }
 

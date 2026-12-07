@@ -23,43 +23,55 @@ import static org.junit.Assert.*;
 public class UpsertIdentityTest {
     @Test
     public void compositeKeysKeepBothRowsAndUpdateOnlyTheCompleteIdentity() {
-        for (boolean reactive : List.of(false, true)) {
-            var metadata = new RDBDatabaseMetadata(Dialect.H2);
-            var schema = new H2SchemaMetadata("PUBLIC");
-            metadata.addSchema(schema);
-            metadata.setCurrentSchema(schema);
-            metadata.addFeature(new TestSyncSqlExecutor(new H2ConnectionProvider()));
-            metadata.addFeature(new TestReactiveSqlExecutor(new H2R2dbcConnectionProvider()));
-            var database = DefaultDatabaseOperator.of(metadata);
-            String table = "identity_" + UUID.randomUUID().toString().replace("-", "");
-            var ddl = SqlRequests.of("create table " + table
-                + " (id varchar(32), tenant varchar(32), payload varchar(64), primary key(id,tenant))");
-            if (reactive) metadata.findFeatureNow(ReactiveSqlExecutor.ID).execute(ddl).block();
-            else metadata.findFeatureNow(SyncSqlExecutor.ID).execute(ddl);
-            var declared = schema.newTable(table);
-            for (String name : List.of("id", "tenant", "payload")) {
-                var column = UpsertReplacementTest.column(name, JDBCType.VARCHAR, String.class);
-                column.setPrimaryKey(!"payload".equals(name));
-                declared.addColumn(column);
+        for (boolean ordered : List.of(false, true)) {
+            for (boolean reactive : List.of(false, true)) {
+                var metadata = new RDBDatabaseMetadata(Dialect.H2);
+                var schema = new H2SchemaMetadata("PUBLIC");
+                metadata.addSchema(schema);
+                metadata.setCurrentSchema(schema);
+                metadata.addFeature(new TestSyncSqlExecutor(new H2ConnectionProvider()));
+                metadata.addFeature(new TestReactiveSqlExecutor(new H2R2dbcConnectionProvider()));
+                var database = DefaultDatabaseOperator.of(metadata);
+                String table = "identity_" + UUID.randomUUID().toString().replace("-", "");
+                var ddl = SqlRequests.of("create table " + table
+                    + " (id varchar(32), tenant varchar(32), payload varchar(64), primary key(id,tenant))");
+                if (reactive) metadata.findFeatureNow(ReactiveSqlExecutor.ID).execute(ddl).block();
+                else metadata.findFeatureNow(SyncSqlExecutor.ID).execute(ddl);
+                var declared = schema.newTable(table);
+                for (String name : List.of("id", "tenant", "payload")) {
+                    var column = UpsertReplacementTest.column(name, JDBCType.VARCHAR, String.class);
+                    column.setPrimaryKey(!"payload".equals(name));
+                    declared.addColumn(column);
+                }
+                schema.addTable(declared);
+                var seed = database.dml().upsert(table).columns("id", "tenant", "payload")
+                    .values("a", "first", "before").values("a", "second", "untouched")
+                    .values("b", "first", "other").execute();
+                var inserted = reactive ? seed.reactive().block() : seed.sync();
+                assertEquals(3, inserted.getAdded());
+                assertEquals(0, inserted.getUpdated());
+                String next = ordered ? "z-after" : "after";
+                var change = database.dml().upsert(table).columns("id", "tenant", "payload")
+                    .values("a", "first", next).updateNulls(true);
+                if (ordered) change.updateIfNewer("payload").where(where -> where.is("payload", "before"));
+                var update = change.execute();
+                var saved = reactive ? update.reactive().block() : update.sync();
+                assertEquals(0, saved.getAdded());
+                assertEquals(1, saved.getUpdated());
+                if (ordered) {
+                    var stale = database.dml().upsert(table).columns("id", "tenant", "payload")
+                        .values("a", "first", "older").where(where -> where.is("payload", next))
+                        .updateIfNewer("payload").execute();
+                    var rejected = reactive ? stale.reactive().block() : stale.sync();
+                    assertEquals(0, rejected.getTotal());
+                }
+                var query = database.dml().query(table);
+                var rows = reactive ? query.fetch(ResultWrappers.lowerCase(ResultWrappers.map())).reactive().collectList().block()
+                    : query.fetch(ResultWrappers.lowerCase(ResultWrappers.mapList())).sync();
+                assertEquals(3, rows.size());
+                assertEquals(Map.of("a@first", next, "a@second", "untouched", "b@first", "other"), rows.stream()
+                    .collect(Collectors.toMap(row -> row.get("id") + "@" + row.get("tenant"), row -> row.get("payload"))));
             }
-            schema.addTable(declared);
-            var seed = database.dml().upsert(table).columns("id", "tenant", "payload")
-                .values("a", "first", "before").values("a", "second", "untouched")
-                .values("b", "first", "other").execute();
-            var inserted = reactive ? seed.reactive().block() : seed.sync();
-            assertEquals(3, inserted.getAdded());
-            assertEquals(0, inserted.getUpdated());
-            var update = database.dml().upsert(table).columns("id", "tenant", "payload")
-                .values("a", "first", "after").updateNulls(true).execute();
-            var saved = reactive ? update.reactive().block() : update.sync();
-            assertEquals(0, saved.getAdded());
-            assertEquals(1, saved.getUpdated());
-            var query = database.dml().query(table);
-            var rows = reactive ? query.fetch(ResultWrappers.lowerCase(ResultWrappers.map())).reactive().collectList().block()
-                : query.fetch(ResultWrappers.lowerCase(ResultWrappers.mapList())).sync();
-            assertEquals(3, rows.size());
-            assertEquals(Map.of("a@first", "after", "a@second", "untouched", "b@first", "other"), rows.stream()
-                .collect(Collectors.toMap(row -> row.get("id") + "@" + row.get("tenant"), row -> row.get("payload"))));
         }
     }
 

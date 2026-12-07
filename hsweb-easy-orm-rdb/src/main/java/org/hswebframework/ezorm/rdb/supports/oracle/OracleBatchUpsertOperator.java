@@ -38,6 +38,8 @@ import java.util.function.Supplier;
 @SuppressWarnings("all")
 public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
 
+    @Override public boolean supportsOrderedUpdate() { return true; }
+
     private final RDBTableMetadata table;
 
     private final OracleUpsertBatchInsertSqlBuilder builder;
@@ -54,8 +56,10 @@ public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
 
     @Override
     public SaveResultOperator execute(UpsertOperatorParameter parameter) {
-        if (!parameter.getWhere().isEmpty()
-            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() > 1) {
+        UpsertOrder.validate(parameter, table);
+        long primaryKeys = table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count();
+        if (!parameter.getWhere().isEmpty() || primaryKeys > 1
+            || !parameter.getUpdateOrder().isEmpty() && primaryKeys != 1) {
             return DefaultSaveOrUpdateOperator.of(table).execute(parameter);
         }
         if (idColumn == null) {
@@ -93,6 +97,8 @@ public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
         upsertParameter.setColumns(new LinkedHashSet<>(parameter.getColumns()));
         upsertParameter.setWhere(parameter.getWhere());
         upsertParameter.setDoNothingOnConflict(parameter.isDoNothingOnConflict());
+        upsertParameter.setUpdateNulls(parameter.isUpdateNulls());
+        upsertParameter.getUpdateOrder().addAll(parameter.getUpdateOrder());
 
         InsertOperatorParameter insertParameter = createInsertParameter(parameter, idIndex);
 
@@ -206,12 +212,16 @@ public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
         private boolean doNoThingOnConflict;
 
         private List<Term> where;
+        private boolean updateNulls;
+        private List<String> updateOrder;
 
         public OracleUpsertOperatorParameter(UpsertOperatorParameter parameter) {
             doNoThingOnConflict = parameter.isDoNothingOnConflict();
             setColumns(parameter.toInsertColumns());
             setValues(parameter.getValues());
             where = parameter.getWhere();
+            updateNulls = !parameter.getUpdateOrder().isEmpty() && parameter.isUpdateNulls();
+            updateOrder = new ArrayList<>(parameter.getUpdateOrder());
         }
 
     }
@@ -457,8 +467,7 @@ public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
                     if (updateIndex > 0) {
                         update.addSql(",");
                     }
-                    update.addSql(tColumn,
-                                  "=", "NVL(" + t2Column + "," + tColumn + ")");
+                    update.addSql(tColumn, "=", upsertParameter.updateNulls ? t2Column : "NVL(" + t2Column + "," + tColumn + ")");
 
                     updateIndex++;
                 }
@@ -467,6 +476,9 @@ public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
             if (update.isNotEmpty() && !upsertParameter.doNoThingOnConflict) {
                 fragments.addSql("when matched then update set");
                 fragments.addFragments(update);
+                if (!upsertParameter.updateOrder.isEmpty()) {
+                    fragments.addSql("where").addFragments(UpsertOrder.nativeCondition(table, upsertParameter.updateOrder, "t", "t2"));
+                }
             }
 
 

@@ -75,6 +75,12 @@ public class MysqlBatchUpsertOperator implements SaveOrUpdateOperator {
     @Override
     public SaveResultOperator execute(UpsertOperatorParameter parameter) {
         UpsertOperatorParameter upsertParameter = UpsertOperatorParameters.ensureRuntimeDefaultPrimaryKey(parameter, table);
+        if (!upsertParameter.getUpdateOrder().isEmpty()) {
+            if (upsertParameter.isNativeConflict()) {
+                throw new UnsupportedOperationException("native conflict strategy does not support ordered updates");
+            }
+            return fallback.execute(upsertParameter);
+        }
         if (CollectionUtils.isNotEmpty(upsertParameter.getWhere()) || !upsertParameter.isNativeConflict() && doFallback()) {
             return fallback.execute(upsertParameter);
         }

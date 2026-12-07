@@ -25,6 +25,7 @@ import java.util.stream.Collectors;
 @SuppressWarnings("all")
 public class PostgresqlBatchUpsertOperator implements SaveOrUpdateOperator {
     @Override public boolean supportsUpdateNulls() { return true; }
+    @Override public boolean supportsOrderedUpdate() { return true; }
 
     private RDBTableMetadata table;
 
@@ -45,6 +46,7 @@ public class PostgresqlBatchUpsertOperator implements SaveOrUpdateOperator {
     @Override
     public SaveResultOperator execute(UpsertOperatorParameter parameter) {
         UpsertOperatorParameter upsertParameter = UpsertOperatorParameters.ensureRuntimeDefaultPrimaryKey(parameter, table);
+        UpsertOrder.validate(upsertParameter, table);
         if (getOrCreateOnConflict().isEmpty()) {
             return fallback.execute(upsertParameter);
         }
@@ -109,6 +111,7 @@ public class PostgresqlBatchUpsertOperator implements SaveOrUpdateOperator {
 
         private List<Term> where;
         private boolean updateNulls;
+        private List<String> updateOrder;
 
         public PostgresqlUpsertOperatorParameter(UpsertOperatorParameter parameter) {
             doNoThingOnConflict = parameter.isDoNothingOnConflict();
@@ -116,6 +119,7 @@ public class PostgresqlBatchUpsertOperator implements SaveOrUpdateOperator {
             setValues(parameter.getValues());
             where = parameter.getWhere();
             updateNulls = parameter.isUpdateNulls();
+            updateOrder = new ArrayList<>(parameter.getUpdateOrder());
         }
 
     }
@@ -218,11 +222,18 @@ public class PostgresqlBatchUpsertOperator implements SaveOrUpdateOperator {
                 sql.addSql("nothing");
             } else {
                 List<Term> where = ((PostgresqlUpsertOperatorParameter) parameter).where;
+                boolean hasWhere = false;
                 if (CollectionUtils.isNotEmpty(where)) {
                     SqlFragments fragments = SimpleTermsFragmentBuilder.qualified().createTermFragments(table, where);
                     if (fragments.isNotEmpty()) {
                         sql.add(SqlFragments.WHERE).addSql("(").addFragments(fragments).addSql(")");
+                        hasWhere = true;
                     }
+                }
+                List<String> order = ((PostgresqlUpsertOperatorParameter) parameter).updateOrder;
+                if (!order.isEmpty()) {
+                    sql.addSql(hasWhere ? "and" : "where")
+                       .addFragments(UpsertOrder.nativeCondition(table, order, "excluded"));
                 }
             }
             return sql;
