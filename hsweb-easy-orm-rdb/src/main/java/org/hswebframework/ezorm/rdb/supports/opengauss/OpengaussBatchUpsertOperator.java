@@ -31,6 +31,9 @@ import java.util.stream.Collectors;
 @SuppressWarnings("all")
 public class OpengaussBatchUpsertOperator implements SaveOrUpdateOperator {
 
+    @Override public boolean supportsUpdateNulls() { return true; }
+    @Override public boolean supportsOrderedUpdate() { return true; }
+
     private RDBTableMetadata table;
 
     private OpengaussUpsertBatchInsertSqlBuilder builder;
@@ -50,6 +53,7 @@ public class OpengaussBatchUpsertOperator implements SaveOrUpdateOperator {
     @Override
     public SaveResultOperator execute(UpsertOperatorParameter parameter) {
         UpsertOperatorParameter upsertParameter = UpsertOperatorParameters.ensureRuntimeDefaultPrimaryKey(parameter, table);
+        UpsertOrder.validate(upsertParameter, table);
         if (getOrCreateOnConflict().isEmpty()) {
             return fallback.execute(upsertParameter);
         }
@@ -72,12 +76,16 @@ public class OpengaussBatchUpsertOperator implements SaveOrUpdateOperator {
         private boolean doNoThingOnConflict;
 
         private List<Term> where;
+        private boolean updateNulls;
+        private List<String> updateOrder;
 
         public OpengaussUpsertOperatorParameter(UpsertOperatorParameter parameter) {
             doNoThingOnConflict = parameter.isDoNothingOnConflict();
             setColumns(parameter.toInsertColumns());
             setValues(parameter.getValues());
             where = parameter.getWhere();
+            updateNulls = parameter.isUpdateNulls();
+            updateOrder = new java.util.ArrayList<>(parameter.getUpdateOrder());
         }
 
     }
@@ -164,21 +172,27 @@ public class OpengaussBatchUpsertOperator implements SaveOrUpdateOperator {
                 sql.addSql(columnMetadata.getQuoteName())
                    .add(SqlFragments.EQUAL);
 
-                sql.addSql(
-                    "coalesce(", columnMetadata.getFullName("excluded"), ",", columnMetadata.getFullName(), ")"
-                );
-                // sql.addSql(columnMetadata.getFullName("excluded"));
+                if (((OpengaussUpsertOperatorParameter) parameter).updateNulls) {
+                    sql.addSql(columnMetadata.getFullName("excluded"));
+                } else {
+                    sql.addSql("coalesce(", columnMetadata.getFullName("excluded"), ",", columnMetadata.getFullName(), ")");
+                }
             }
             if (!more) {
                 sql.addSql("update nothing");
             } else {
-                // FIXME: 2021/4/15 实现类似 table._time>excluded._time的条件控制功能
                 List<Term> where = ((OpengaussUpsertOperatorParameter) parameter).where;
+                boolean hasWhere = false;
                 if (CollectionUtils.isNotEmpty(where)) {
-                    SqlFragments fragments = SimpleTermsFragmentBuilder.instance().createTermFragments(table, where);
+                    SqlFragments fragments = SimpleTermsFragmentBuilder.qualified().createTermFragments(table, where);
                     if (fragments.isNotEmpty()) {
-                        sql.add(SqlFragments.WHERE).addFragments(fragments);
+                        sql.add(SqlFragments.WHERE).addSql("(").addFragments(fragments).addSql(")");
+                        hasWhere = true;
                     }
+                }
+                List<String> order = ((OpengaussUpsertOperatorParameter) parameter).updateOrder;
+                if (!order.isEmpty()) {
+                    sql.addSql(hasWhere ? "and" : "where").addFragments(UpsertOrder.nativeCondition(table, order, "excluded"));
                 }
             }
             return sql;

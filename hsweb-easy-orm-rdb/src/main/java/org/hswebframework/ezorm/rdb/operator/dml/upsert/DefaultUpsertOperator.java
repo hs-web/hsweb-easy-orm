@@ -136,6 +136,10 @@ public class DefaultUpsertOperator extends UpsertOperator {
     public SaveResultOperator execute() {
         UpsertOrder.validate(parameter, table);
         var operator = table.findFeatureNow(SaveOrUpdateOperator.ID);
+        if (!parameter.getUpdateOrder().isEmpty() && parameter.isNativeConflict()
+            && !operator.supportsOrderedUpdate()) {
+            throw new UnsupportedOperationException("native conflict strategy does not support ordered updates");
+        }
         if (parameter.isUpdateNulls() && !operator.supportsUpdateNulls()
             || !parameter.getUpdateOrder().isEmpty() && !operator.supportsOrderedUpdate()) {
             return DefaultSaveOrUpdateOperator.of(table).execute(parameter);

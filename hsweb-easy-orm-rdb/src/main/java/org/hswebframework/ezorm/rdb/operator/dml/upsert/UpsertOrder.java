@@ -53,16 +53,22 @@ public final class UpsertOrder {
     }
 
     public static SqlFragments nativeCondition(RDBTableMetadata table, List<String> columns, String incomingAlias) {
+        return nativeCondition(table, columns, null, incomingAlias);
+    }
+
+    /** MERGE names its target and source independently; neither alias changes shared metadata. */
+    public static SqlFragments nativeCondition(RDBTableMetadata table, List<String> columns,
+                                              String targetAlias, String incomingAlias) {
         var sql = PrepareSqlFragments.of().addSql("(");
         for (int index = 0; index < columns.size(); index++) {
             if (index > 0) sql.addSql("or");
             sql.addSql("(");
             for (int prefix = 0; prefix < index; prefix++) {
                 var column = table.getColumnNow(columns.get(prefix));
-                sql.addSql(column.getFullName(), "=", column.getFullName(incomingAlias), "and");
+                sql.addSql(column.getFullName(targetAlias), "=", column.getFullName(incomingAlias), "and");
             }
             var column = table.getColumnNow(columns.get(index));
-            sql.addSql("(", column.getFullName(), "is null or", column.getFullName(),
+            sql.addSql("(", column.getFullName(targetAlias), "is null or", column.getFullName(targetAlias),
                 index == columns.size() - 1 ? "<=" : "<", column.getFullName(incomingAlias), "))");
         }
         return sql.addSql(")");
