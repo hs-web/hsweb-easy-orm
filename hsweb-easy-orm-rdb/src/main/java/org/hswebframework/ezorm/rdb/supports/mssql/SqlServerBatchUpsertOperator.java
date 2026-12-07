@@ -35,7 +35,6 @@ import java.util.stream.Collectors;
 @SuppressWarnings("all")
 public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
 
-    @Override public boolean supportsUpdateNulls() { return true; }
     @Override public boolean supportsOrderedUpdate() { return true; }
 
     private final RDBTableMetadata table;
@@ -55,8 +54,8 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
     @Override
     public SaveResultOperator execute(org.hswebframework.ezorm.rdb.operator.dml.upsert.UpsertOperatorParameter parameter) {
         UpsertOrder.validate(parameter, table);
-        if (!parameter.getWhere().isEmpty()
-            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() != 1) {
+        if (!parameter.getUpdateOrder().isEmpty() && (!parameter.getWhere().isEmpty()
+            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() != 1)) {
             return DefaultSaveOrUpdateOperator.of(table).execute(parameter);
         }
         if (idColumn == null) {
@@ -218,7 +217,7 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
             setColumns(parameter.toInsertColumns());
             setValues(parameter.getValues());
             where = parameter.getWhere();
-            updateNulls = parameter.isUpdateNulls();
+            updateNulls = !parameter.getUpdateOrder().isEmpty() && parameter.isUpdateNulls();
             updateOrder = new ArrayList<>(parameter.getUpdateOrder());
         }
 

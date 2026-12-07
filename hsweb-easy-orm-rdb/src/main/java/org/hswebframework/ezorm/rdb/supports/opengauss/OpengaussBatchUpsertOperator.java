@@ -31,7 +31,6 @@ import java.util.stream.Collectors;
 @SuppressWarnings("all")
 public class OpengaussBatchUpsertOperator implements SaveOrUpdateOperator {
 
-    @Override public boolean supportsUpdateNulls() { return true; }
     @Override public boolean supportsOrderedUpdate() { return true; }
 
     private RDBTableMetadata table;
@@ -84,7 +83,7 @@ public class OpengaussBatchUpsertOperator implements SaveOrUpdateOperator {
             setColumns(parameter.toInsertColumns());
             setValues(parameter.getValues());
             where = parameter.getWhere();
-            updateNulls = parameter.isUpdateNulls();
+            updateNulls = !parameter.getUpdateOrder().isEmpty() && parameter.isUpdateNulls();
             updateOrder = new java.util.ArrayList<>(parameter.getUpdateOrder());
         }
 
@@ -182,15 +181,18 @@ public class OpengaussBatchUpsertOperator implements SaveOrUpdateOperator {
                 sql.addSql("update nothing");
             } else {
                 List<Term> where = ((OpengaussUpsertOperatorParameter) parameter).where;
+                List<String> order = ((OpengaussUpsertOperatorParameter) parameter).updateOrder;
                 boolean hasWhere = false;
                 if (CollectionUtils.isNotEmpty(where)) {
-                    SqlFragments fragments = SimpleTermsFragmentBuilder.qualified().createTermFragments(table, where);
+                    SqlFragments fragments = (order.isEmpty() ? SimpleTermsFragmentBuilder.instance()
+                        : SimpleTermsFragmentBuilder.qualified()).createTermFragments(table, where);
                     if (fragments.isNotEmpty()) {
-                        sql.add(SqlFragments.WHERE).addSql("(").addFragments(fragments).addSql(")");
+                        sql.add(SqlFragments.WHERE);
+                        if (order.isEmpty()) sql.addFragments(fragments);
+                        else sql.addSql("(").addFragments(fragments).addSql(")");
                         hasWhere = true;
                     }
                 }
-                List<String> order = ((OpengaussUpsertOperatorParameter) parameter).updateOrder;
                 if (!order.isEmpty()) {
                     sql.addSql(hasWhere ? "and" : "where").addFragments(UpsertOrder.nativeCondition(table, order, "excluded"));
                 }

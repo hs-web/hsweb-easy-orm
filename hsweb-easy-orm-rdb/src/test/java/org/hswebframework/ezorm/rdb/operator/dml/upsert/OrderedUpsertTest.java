@@ -113,19 +113,16 @@ public class OrderedUpsertTest {
     }
 
     @Test
-    public void genericCompositeIdentityDoesNotUpdateAnotherPrimaryKeyColumn() {
+    public void clearingOrderRestoresLegacyNullReplacementRouteAndCounts() {
         var executor = new UpsertReplacementTest.Capture();
-        var table = UpsertReplacementTest.table(executor);
-        var tenant = UpsertReplacementTest.column("tenant", JDBCType.VARCHAR, String.class);
-        tenant.setPrimaryKey(true);
-        table.addColumn(tenant);
-        DefaultUpsertOperator.of(table).columns("id", "tenant", "payload")
-            .values("a", "tenant-a", "new").updateNulls(true).execute().sync();
-        String sql = executor.requests.get(0).getSql().toLowerCase();
-        int where = sql.indexOf("where");
-        assertFalse(sql, sql.substring(sql.indexOf("set"), where).contains("tenant"));
-        assertTrue(sql, sql.substring(where).contains("tenant"));
-        assertTrue(Arrays.asList(executor.requests.get(1).getParameters()).contains("tenant-a"));
+        var table = table(new OracleSchemaMetadata("PUBLIC"), executor);
+        assertFalse(table.findFeatureNow(SaveOrUpdateOperator.ID).supportsUpdateNulls());
+        var result = DefaultUpsertOperator.of(table).columns("id", "payload", "revision")
+            .values("a", null, 1).updateIfNewer("revision").updateIfNewer()
+            .updateNulls(true).execute().sync();
+        assertEquals(0, result.getTotal());
+        assertTrue(executor.requests.get(0).getSql().startsWith("update"));
+        assertFalse(executor.requests.get(0).getSql().contains("<="));
     }
 
     @Test

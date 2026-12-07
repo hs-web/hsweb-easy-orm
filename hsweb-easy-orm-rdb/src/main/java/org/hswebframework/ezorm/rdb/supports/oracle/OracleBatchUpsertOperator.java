@@ -38,7 +38,6 @@ import java.util.function.Supplier;
 @SuppressWarnings("all")
 public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
 
-    @Override public boolean supportsUpdateNulls() { return true; }
     @Override public boolean supportsOrderedUpdate() { return true; }
 
     private final RDBTableMetadata table;
@@ -58,8 +57,8 @@ public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
     @Override
     public SaveResultOperator execute(UpsertOperatorParameter parameter) {
         UpsertOrder.validate(parameter, table);
-        if (!parameter.getWhere().isEmpty()
-            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() != 1) {
+        if (!parameter.getUpdateOrder().isEmpty() && (!parameter.getWhere().isEmpty()
+            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() != 1)) {
             return DefaultSaveOrUpdateOperator.of(table).execute(parameter);
         }
         if (idColumn == null) {
@@ -220,7 +219,7 @@ public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
             setColumns(parameter.toInsertColumns());
             setValues(parameter.getValues());
             where = parameter.getWhere();
-            updateNulls = parameter.isUpdateNulls();
+            updateNulls = !parameter.getUpdateOrder().isEmpty() && parameter.isUpdateNulls();
             updateOrder = new ArrayList<>(parameter.getUpdateOrder());
         }
 
