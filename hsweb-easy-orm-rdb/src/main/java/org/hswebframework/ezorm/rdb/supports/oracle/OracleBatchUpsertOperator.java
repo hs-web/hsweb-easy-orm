@@ -54,6 +54,10 @@ public class OracleBatchUpsertOperator implements SaveOrUpdateOperator {
 
     @Override
     public SaveResultOperator execute(UpsertOperatorParameter parameter) {
+        if (!parameter.getWhere().isEmpty()
+            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() > 1) {
+            return DefaultSaveOrUpdateOperator.of(table).execute(parameter);
+        }
         if (idColumn == null) {
             this.idColumn = table
                 .getColumns()

@@ -47,6 +47,10 @@ List<Map<String,Object>> dataList= operator.dml().query()
 
 # 使用
 
+通用 UPDATE-then-INSERT 使用完整复合主键识别记录，主键列不作为普通列赋值；键不完整时只走新增及数据库约束，
+不按部分主键更新已有数据。Oracle／SQL Server 的 MERGE 实现遇到复合主键或附加 WHERE 时复用通用路径，
+使条件参与实际更新。该路径可能执行存在性查询，SaveResult 按实际新增／更新分别计数。
+
 建议配合[hsweb4](https://github.com/hs-web/hsweb-framework/tree/4.0.x)使用.
 
 ## 版本分支

@@ -86,7 +86,8 @@ public class DefaultSaveOrUpdateOperator implements SaveOrUpdateOperator {
 
     protected Upsert createUpsert(UpsertOperatorParameter parameter) {
         parameter = UpsertOperatorParameters.ensureRuntimeDefaultPrimaryKey(parameter, table);
-        boolean conditional = !parameter.getWhere().isEmpty();
+        boolean conditional = !parameter.getWhere().isEmpty()
+            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() > 1;
         boolean updateNulls = parameter.isUpdateNulls();
         boolean doNothing = parameter.isDoNothingOnConflict();
         Map<String, InsertColumn> mapping = parameter.getColumns().stream()
