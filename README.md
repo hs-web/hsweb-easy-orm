@@ -47,6 +47,12 @@ List<Map<String,Object>> dataList= operator.dml().query()
 
 # 使用
 
+`upsert.updateIfNewer("revision", "sequence")` 按声明顺序进行字典序比较，仅在传入值较新或相等时更新；
+相等允许更正，已有 NULL 排在非空值之前，传入排序值必须非空且对应可更新、实际提供的列。
+排序列不能是主键、忽略更新列或函数赋值列。排序条件与更新在同一 SQL 中执行，
+PostgreSQL 批量冲突更新使用原生 WHERE；未声明支持的 provider 回到既有逐行更新路径。
+该接口不改变默认 upsert 行为，也不提供通用路径中首次插入的并发冲突重试。
+
 建议配合[hsweb4](https://github.com/hs-web/hsweb-framework/tree/4.0.x)使用.
 
 ## 版本分支

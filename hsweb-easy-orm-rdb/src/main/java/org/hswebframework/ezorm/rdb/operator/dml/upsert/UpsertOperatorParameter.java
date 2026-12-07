@@ -25,6 +25,7 @@ public class UpsertOperatorParameter {
 
     private boolean nativeConflict = false;
     private boolean updateNulls;
+    private List<String> updateOrder = new ArrayList<>();
 
     @SuppressWarnings("all")
     public Set<InsertColumn> toInsertColumns() {
