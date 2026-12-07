@@ -81,6 +81,13 @@ public abstract class UpsertOperator {
     public UpsertOperator updateNulls(boolean enabled) { throw new UnsupportedOperationException(); }
 
     /**
+     * Only update when incoming columns are lexicographically greater than or equal to stored values.
+     * Incoming order values must be non-null; stored nulls sort first. Equal order permits corrections.
+     * The order predicate is evaluated by the database in the UPDATE operation.
+     */
+    public UpsertOperator updateIfNewer(String... columns) { throw new UnsupportedOperationException(); }
+
+    /**
      * Explicitly select native database conflict handling when the dialect normally uses a
      * conservative fallback. MySQL can then use a multi-row INSERT with secondary unique
      * indexes, but a conflict on ANY unique key can update an existing row; this is not a

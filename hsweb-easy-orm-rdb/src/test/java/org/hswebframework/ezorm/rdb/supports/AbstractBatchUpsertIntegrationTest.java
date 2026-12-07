@@ -148,6 +148,51 @@ public abstract class AbstractBatchUpsertIntegrationTest {
         }
     }
 
+    @Test
+    public void testOrderedUpsertPreservesNewestAndReplacesNullOnRealDatabase() {
+        IntegrationContext context = newContext();
+        try {
+            context.operator.ddl().createOrAlter(context.tableName)
+                .addColumn("id").primaryKey().varchar(32).commit()
+                .addColumn("name").varchar(64).commit()
+                .addColumn("revision").integer().commit()
+                .addColumn("sequence").integer().commit().commit().sync();
+            context.operator.dml().upsert(context.tableName).columns("id", "name")
+                .values("a", "seed").execute().sync();
+            context.operator.dml().upsert(context.tableName).columns("id", "name", "revision", "sequence")
+                .values("a", "first", 2, 5).values("b", "created", 0, 0)
+                .updateIfNewer("revision", "sequence").updateNulls(true).execute().sync();
+            Assert.assertEquals("first", orderedRow(context, "a").get("name"));
+            Assert.assertEquals("created", orderedRow(context, "b").get("name"));
+
+            Object[][] values = {{"old", 1, 99}, {"old", 2, 4}, {null, 2, 5}, {"newest", 3, 1}};
+            String[] expected = {"first", "first", null, "newest"};
+            for (int i = 0; i < values.length; i++) {
+                context.operator.dml().upsert(context.tableName).columns("id", "name", "revision", "sequence")
+                    .values("a", values[i][0], values[i][1], values[i][2])
+                    .updateIfNewer("revision", "sequence").updateNulls(true).execute().sync();
+                Map<String, Object> row = orderedRow(context, "a");
+                Assert.assertEquals(expected[i], row.get("name"));
+                Assert.assertEquals(i == 3 ? 3 : 2, ((Number) row.get("revision")).intValue());
+                Assert.assertEquals(i == 3 ? 1 : 5, ((Number) row.get("sequence")).intValue());
+            }
+            context.operator.dml().upsert(context.tableName).columns("id", "name", "revision", "sequence")
+                .values("a", "ignored", 9, 9).doNothingOnConflict(true)
+                .updateIfNewer("revision", "sequence").execute().sync();
+            Map<String, Object> row = orderedRow(context, "a");
+            Assert.assertEquals("newest", row.get("name"));
+            Assert.assertEquals(3, ((Number) row.get("revision")).intValue());
+            Assert.assertEquals(1, ((Number) row.get("sequence")).intValue());
+        } finally {
+            dropTable(context);
+        }
+    }
+
+    private Map<String, Object> orderedRow(IntegrationContext context, String id) {
+        return context.operator.dml().query(context.tableName).where(query -> query.is("id", id))
+            .fetch(lowerCase(ResultWrappers.singleMap())).sync();
+    }
+
     private IntegrationContext newContext() {
         RDBDatabaseMetadata database = new RDBDatabaseMetadata(getDialect());
         RDBSchemaMetadata schema = getSchema();

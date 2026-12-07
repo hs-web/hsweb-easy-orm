@@ -36,6 +36,7 @@ public final class UpsertOperatorParameters {
         copy.setDoNothingOnConflict(parameter.isDoNothingOnConflict());
         copy.setNativeConflict(parameter.isNativeConflict());
         copy.setUpdateNulls(parameter.isUpdateNulls());
+        copy.getUpdateOrder().addAll(parameter.getUpdateOrder());
         copy.getWhere().addAll(parameter.getWhere());
         copy.getColumns().addAll(parameter.getColumns());
         copy.getColumns().add(UpsertColumn.of(primaryKey.getName(), false));

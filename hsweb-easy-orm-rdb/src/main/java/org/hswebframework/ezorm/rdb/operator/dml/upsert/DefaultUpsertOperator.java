@@ -135,6 +135,16 @@ public class DefaultUpsertOperator extends UpsertOperator {
     @Override
     public SaveResultOperator execute() {
         var operator = table.findFeatureNow(SaveOrUpdateOperator.ID);
+        if (!parameter.getUpdateOrder().isEmpty()) {
+            UpsertOrder.validate(parameter, table);
+            if (!operator.supportsOrderedUpdate()) {
+                if (parameter.isNativeConflict()) {
+                    throw new UnsupportedOperationException("native conflict strategy does not support ordered updates");
+                }
+                return DefaultSaveOrUpdateOperator.of(table).execute(parameter);
+            }
+            return operator.execute(parameter);
+        }
         if (parameter.isUpdateNulls() && !operator.supportsUpdateNulls()) {
             return DefaultSaveOrUpdateOperator.of(table).execute(parameter);
         }
@@ -144,6 +154,12 @@ public class DefaultUpsertOperator extends UpsertOperator {
     @Override
     public UpsertOperator updateNulls(boolean enabled) {
         parameter.setUpdateNulls(enabled);
+        return this;
+    }
+
+    @Override
+    public UpsertOperator updateIfNewer(String... columns) {
+        parameter.setUpdateOrder(new ArrayList<>(Arrays.asList(columns)));
         return this;
     }
 }
