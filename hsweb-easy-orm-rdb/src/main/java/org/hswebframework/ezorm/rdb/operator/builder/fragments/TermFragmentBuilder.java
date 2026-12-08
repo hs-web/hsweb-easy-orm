@@ -6,6 +6,7 @@ import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBFeatureType;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.function.FunctionFragmentBuilder;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
 
 /**
  * SQL条件片段构造器,用于将{@link Term}转换为对应的where条件.
@@ -57,5 +58,11 @@ public interface TermFragmentBuilder extends Feature {
      * @see Term
      */
     SqlFragments createFragments(String columnFullName, RDBColumnMetadata column, Term term);
+
+    /** Query-owned build parameters, for extensions that compile nested conditions; must not be mutated. */
+    default SqlFragments createFragments(String columnFullName, RDBColumnMetadata column, Term term,
+                                        QueryOperatorParameter query) {
+        return createFragments(columnFullName, column, term);
+    }
 
 }

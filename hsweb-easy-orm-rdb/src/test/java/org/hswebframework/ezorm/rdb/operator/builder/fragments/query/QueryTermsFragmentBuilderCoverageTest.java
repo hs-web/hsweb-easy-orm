@@ -113,4 +113,48 @@ public class QueryTermsFragmentBuilderCoverageTest {
         column.setType(JdbcDataType.of(JDBCType.VARCHAR, String.class));
         table.addColumn(column);
     }
+
+    @Test
+    public void customNestedQueriesReceiveStrictContextForRootAndJoinColumns() {
+        var nested = new org.hswebframework.ezorm.rdb.operator.builder.fragments.term.AbstractTermFragmentBuilder("nested", "nested") {
+            public org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments createFragments(
+                String name, RDBColumnMetadata column, Term term) {
+                throw new AssertionError("query build context was lost");
+            }
+            public org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments createFragments(
+                String name, RDBColumnMetadata column, Term term, QueryOperatorParameter parent) {
+                Assert.assertEquals("scope", parent.getContext().get("owner"));
+                var child = new QueryOperatorParameter();
+                child.setFrom("detail"); child.setFromAlias("child_");
+                child.setContext(parent.getContext());
+                child.setWhere(java.util.List.of(Term.of("missing", "eq", 1)));
+                return QueryTermsFragmentBuilder.of(detail).createFragments(child);
+            }
+        };
+        table.addFeature(nested); detail.addFeature(nested);
+        for (String column : java.util.List.of("id", "joined.comment")) {
+            var parameter = new QueryOperatorParameter(); parameter.setFrom("test");
+            var join = new Join(); join.setTarget("detail"); join.setAlias("joined"); parameter.getJoins().add(join);
+            parameter.getWhere().add(Term.of(column, "nested", 1));
+            parameter.setContext(java.util.Map.of(QueryOperatorParameter.STRICT_TERM_KEY, true, "owner", "scope"));
+            Assert.assertThrows(UnsupportedOperationException.class, () -> QueryTermsFragmentBuilder.of(table).createFragments(parameter));
+            parameter.setContext(java.util.Map.of(QueryOperatorParameter.STRICT_TERM_KEY, false, "owner", "scope"));
+            Assert.assertTrue(QueryTermsFragmentBuilder.of(table).createFragments(parameter).isEmpty());
+        }
+    }
+
+    @Test
+    public void legacyCustomTermsRemainCompatibleWithContextAwareDispatch() {
+        table.addFeature(new org.hswebframework.ezorm.rdb.operator.builder.fragments.term.AbstractTermFragmentBuilder("legacy", "legacy") {
+            public org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments createFragments(
+                String name, RDBColumnMetadata column, Term term) {
+                return org.hswebframework.ezorm.rdb.operator.builder.fragments.PrepareSqlFragments.of()
+                    .addSql(name, "= ?").addParameter(term.getValue());
+            }
+        });
+        var parameter = new QueryOperatorParameter(); parameter.setFrom("test");
+        parameter.setContext(java.util.Map.of(QueryOperatorParameter.STRICT_TERM_KEY, true));
+        parameter.getWhere().add(Term.of("id", "legacy", "value"));
+        Assert.assertArrayEquals(new Object[]{"value"}, QueryTermsFragmentBuilder.of(table).createFragments(parameter).toRequest().getParameters());
+    }
 }

@@ -148,6 +148,10 @@ JPA 实体属性从属性描述符、getter 返回类型和 setter 参数类型�
 
 `ReactiveRepository.isResultCacheable()` 声明完整实体结果能否跨订阅进入仅按实体身份索引的共享缓存，默认 true。默认仓库委托已注册的 `ReactiveQueryResultTransformer.isResultCacheable()`，未注册时保留 true。转换器默认 false；仅当转换不依赖订阅者上下文，且其依赖数据更新能由既有缓存失效机制覆盖时，才可显式返回 true。缓存命中会跳过查询准备和转换；施加订阅者权限的仓库装饰器仍应返回 false，不能因目标仓库可缓存而放行。上层缓存服务负责缓存策略，不识别业务类型；该声明不控制数据库缓存或调用方显式划分范围的缓存。`GenericReactiveCacheSupportCrudServiceTest` 在下游 framework 验证纯转换的缓存命中、写后失效和上下文转换绕过缓存。
 
+## 关联条件的查询构建上下文
+
+`TermFragmentBuilder`、`ForeignKeyTermFragmentBuilder` 的查询参数重载提供本次 `QueryOperatorParameter`，供关联子查询沿用 `STRICT_TERM_KEY` 和显式表映射。参数归外层查询所有，扩展不得修改；子查询使用自己的 FROM、别名和条件，不复制父查询的 WHERE/JOIN。原三参数实现仍通过默认重载调用，普通扩展无需改造；需要构建子条件的扩展应接入参数重载并复用 `QueryTermsFragmentBuilder`。严格模式只按调用方现有设置生效，不自动为所有旧查询开启，也不替代数据授权。
+
 ## MySQL 原生批量冲突更新
 
 `operator.dml().upsert(table).nativeConflict(true)` 显式请求 MySQL 的多行 `INSERT ... ON DUPLICATE KEY UPDATE`。默认 `false` 保留额外唯一索引场景下的保守回退。MySQL 会响应任一唯一键冲突，因此仅在所有唯一键冲突都应更新同一业务记录时启用；此选项不提供 PostgreSQL 式的冲突目标选择。显式原生模式不支持 UPDATE WHERE 条件，存在条件时直接报错。更新列、主键保留及传入 null 时的已有处理语义保持不变。

@@ -7,6 +7,7 @@ import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.rdb.metadata.key.ForeignKeyMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBFeatureType;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
 
 import java.util.List;
 
@@ -32,6 +33,12 @@ public interface ForeignKeyTermFragmentBuilder extends Feature {
     }
 
     SqlFragments createFragments(String tableName, ForeignKeyMetadata key, List<Term> terms);
+
+    /** Retains the owning query's build context when compiling a related query. */
+    default SqlFragments createFragments(String tableName, ForeignKeyMetadata key, List<Term> terms,
+                                        QueryOperatorParameter query) {
+        return createFragments(tableName, key, terms);
+    }
 
 
 }
