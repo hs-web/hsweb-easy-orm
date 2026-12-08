@@ -54,8 +54,9 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
     @Override
     public SaveResultOperator execute(org.hswebframework.ezorm.rdb.operator.dml.upsert.UpsertOperatorParameter parameter) {
         UpsertOrder.validate(parameter, table);
-        if (!parameter.getUpdateOrder().isEmpty() && (!parameter.getWhere().isEmpty()
-            || table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count() != 1)) {
+        long primaryKeys = table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).count();
+        if (!parameter.getWhere().isEmpty() || primaryKeys > 1
+            || !parameter.getUpdateOrder().isEmpty() && primaryKeys != 1) {
             return DefaultSaveOrUpdateOperator.of(table).execute(parameter);
         }
         if (idColumn == null) {

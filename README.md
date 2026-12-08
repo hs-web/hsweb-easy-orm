@@ -47,6 +47,10 @@ List<Map<String,Object>> dataList= operator.dml().query()
 
 # 使用
 
+通用 UPDATE-then-INSERT 使用完整复合主键识别记录，主键列不作为普通列赋值；键不完整时只走新增及数据库约束，
+不按部分主键更新已有数据。Oracle／SQL Server 的 MERGE 实现遇到复合主键或附加 WHERE 时复用通用路径，
+使条件参与实际更新。该路径可能执行存在性查询，SaveResult 按实际新增／更新分别计数。
+
 `upsert.updateIfNewer("revision", "sequence")` 按声明顺序进行字典序比较，仅在传入值较新或相等时更新；
 相等允许更正，已有 NULL 排在非空值之前，传入排序值必须非空且对应可更新、实际提供的列。
 排序列不能是主键、忽略更新列或函数赋值列。以下分流仅对显式设置排序列的调用生效；

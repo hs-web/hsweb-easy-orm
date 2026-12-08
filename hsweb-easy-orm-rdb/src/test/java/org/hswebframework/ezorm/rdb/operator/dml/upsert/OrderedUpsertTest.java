@@ -79,12 +79,13 @@ public class OrderedUpsertTest {
                     operator.columns("id", "tenant", "payload", "revision", "sequence")
                         .values("a", "tenant-a", "new", 2, 5);
                 } else {
-                    operator.columns("id", "payload", "revision", "sequence").values("a", "new", 2, 5)
-                        .where(query -> query.is("payload", "before"));
+                    operator.columns("id", "payload", "revision", "sequence").values("a", "new", 2, 5);
                 }
+                operator.where(query -> query.is("payload", "before"));
                 operator.updateIfNewer("revision", "sequence").updateNulls(true).execute().sync();
                 assertEquals(2, executor.requests.size());
                 String sql = executor.requests.get(0).getSql().toLowerCase();
+                assertTrue(Arrays.asList(executor.requests.get(0).getParameters()).contains("before"));
                 assertTrue(sql, sql.startsWith("update"));
                 assertTrue(sql, sql.contains("payload") && sql.contains("<="));
                 if (composite) {
