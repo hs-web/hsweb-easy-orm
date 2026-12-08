@@ -102,7 +102,7 @@ public class BuildParameterQueryOperator extends QueryOperator {
                                               .options(sort.getOpts())
                               )
                               .toArray(SortOrder[]::new))
-                .context(param.getContext());
+                .context(param.copyContext());
     }
 
     @Override

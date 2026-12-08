@@ -154,6 +154,8 @@ JPA 实体属性从属性描述符、getter 返回类型和 setter 参数类型�
 
 标准条件遍历按节点复制 `Term` 及其选项、子条件列表，扩展可在本轮编译节点上归一化或消费嵌套条件，不改写调用方原节点。子节点逐层处理，值保持原引用，不递归复制整份查询或业务对象；`Term.clone()` 仍保留原深复制语义。`SimpleTermsFragmentBuilder.createByTable` 等单条件工具继续消费调用方提供的编译节点，不额外复制以免改变外层遍历语义。`QueryOperatorParameter` 继续归调用方所有，扩展不得通过它改写父查询。
 
+核心查询参数转换为SQL构建上下文时使用 `QueryParam.copyContext()`：保留 `isStrictTerm()` 已解析的优先级，兼容旧Context键覆盖，同时复制Context映射而不复制值对象。默认非严格且无Context时仍返回null；`getContext()` 和原参数的字段声明不变。
+
 ## MySQL 原生批量冲突更新
 
 `operator.dml().upsert(table).nativeConflict(true)` 显式请求 MySQL 的多行 `INSERT ... ON DUPLICATE KEY UPDATE`。默认 `false` 保留额外唯一索引场景下的保守回退。MySQL 会响应任一唯一键冲突，因此仅在所有唯一键冲突都应更新同一业务记录时启用；此选项不提供 PostgreSQL 式的冲突目标选择。显式原生模式不支持 UPDATE WHERE 条件，存在条件时直接报错。更新列、主键保留及传入 null 时的已有处理语义保持不变。
