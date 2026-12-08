@@ -51,4 +51,56 @@ public class BuildParameterQueryOperatorTest {
     }
 
 
+    @Test
+    public void logicalStrictModeSurvivesUnrelatedContextReplacement() {
+        var param = new org.hswebframework.ezorm.core.param.QueryParam();
+        param.setStrictTerm(true);
+        java.util.Map<String, Object> context = java.util.Map.of("owner", "scope");
+        param.setContext(context);
+        var operator = new BuildParameterQueryOperator("test"); operator.setParam(param);
+        Assert.assertTrue(param.isStrictTerm());
+        Assert.assertTrue(operator.getParameter().isStrictTerm());
+        Assert.assertSame(context, param.getContext());
+        Assert.assertFalse(context.containsKey(QueryOperatorParameter.STRICT_TERM_KEY));
+    }
+
+    @Test
+    public void explicitContextModeAndDefaultNullContextArePreserved() {
+        var param = new org.hswebframework.ezorm.core.param.QueryParam();
+        param.setStrictTerm(true);
+        param.setContext(java.util.Map.of(QueryOperatorParameter.STRICT_TERM_KEY, false));
+        var operator = new BuildParameterQueryOperator("test"); operator.setParam(param);
+        Assert.assertFalse(param.isStrictTerm());
+        Assert.assertFalse(operator.getParameter().isStrictTerm());
+        var defaults = new BuildParameterQueryOperator("test");
+        defaults.setParam(new org.hswebframework.ezorm.core.param.QueryParam());
+        Assert.assertNull(defaults.getParameter().getContext());
+    }
+
+    @Test
+    public void compilerContextIsIndependentAndKeepsOpaqueValues() {
+        Object marker = new Object();
+        var param = new org.hswebframework.ezorm.core.param.QueryParam();
+        java.util.Map<String, Object> context = java.util.Map.of("owner", marker); param.setContext(context);
+        var operator = new BuildParameterQueryOperator("test"); operator.setParam(param);
+        operator.getParameter().getContext().put(QueryOperatorParameter.STRICT_TERM_KEY, true);
+        Assert.assertTrue(operator.getParameter().isStrictTerm());
+        Assert.assertFalse(param.isStrictTerm());
+        Assert.assertSame(marker, operator.getParameter().getContext().get("owner"));
+        Assert.assertEquals(java.util.Map.of("owner", marker), param.getContext());
+    }
+
+    @Test
+    public void publicContextViewsRemainVisibleToTheQueryBuilder() {
+        Object marker = new Object();
+        java.util.Map<String, Object> context = java.util.Map.of("owner", marker);
+        var param = new org.hswebframework.ezorm.core.param.QueryParam() {
+            @Override public java.util.Map<String, Object> getContext() { return context; }
+        };
+        var operator = new BuildParameterQueryOperator("test"); operator.setParam(param);
+        Assert.assertSame(marker, operator.getParameter().getContext().get("owner"));
+        Assert.assertNotSame(context, operator.getParameter().getContext());
+        Assert.assertSame(context, param.getContext());
+    }
+
 }

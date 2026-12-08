@@ -87,6 +87,18 @@ public class QueryParam extends Param implements Serializable, Cloneable {
         context.put(key, value);
     }
 
+    /** 复制查询构建上下文，保留已解析的严格模式，不修改原始Map或值对象。 */
+    public Map<String, Object> copyContext() {
+        Map<String, Object> copied = getContext();
+        copied = copied == null ? null : new HashMap<>(copied);
+        boolean strict = isStrictTerm();
+        if (strict || copied != null && Boolean.TRUE.equals(copied.get(STRICT_TERM_KEY))) {
+            if (copied == null) copied = new HashMap<>();
+            copied.put(STRICT_TERM_KEY, strict);
+        }
+        return copied;
+    }
+
     public void setStrictTerm(boolean strictTerm) {
         this.strictTerm = strictTerm;
         context(STRICT_TERM_KEY, strictTerm);

@@ -4,6 +4,7 @@ import lombok.Getter;
 import lombok.Setter;
 import lombok.SneakyThrows;
 import org.hswebframework.ezorm.core.param.Term;
+import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.rdb.operator.dml.*;
 import org.hswebframework.ezorm.rdb.metadata.TableOrViewMetadata;
 
@@ -13,7 +14,7 @@ import java.util.*;
 @Setter
 public class QueryOperatorParameter {
 
-    public static final String STRICT_TERM_KEY = "easyorm.strict.term";
+    public static final String STRICT_TERM_KEY = QueryParam.STRICT_TERM_KEY;
 
     private List<SelectColumn> select = new ArrayList<>();
 

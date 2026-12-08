@@ -43,7 +43,8 @@ public abstract class AbstractTermsFragmentBuilder<T> {
         int index = 0;
         boolean termAvailable;
         boolean lastTermAvailable = false;
-        for (Term term : terms) {
+        for (Term source : terms) {
+            Term term = source.shallowClone();
             index++;
             SqlFragments termFragments;
             if (term instanceof SqlTerm) {
@@ -108,7 +109,8 @@ public abstract class AbstractTermsFragmentBuilder<T> {
         int index = 0;
         boolean termAvailable;
         boolean lastTermAvailable = false;
-        for (Term term : terms) {
+        for (Term source : terms) {
+            Term term = source.shallowClone();
             index++;
             SqlFragments termFragments;
             //原生SQL

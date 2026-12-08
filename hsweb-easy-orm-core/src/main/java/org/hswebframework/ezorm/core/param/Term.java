@@ -160,6 +160,15 @@ public class Term implements Serializable, Cloneable {
     }
 
 
+    /** 复制本节点及其列表，子节点和值保留引用，供编译器逐层处理。 */
+    @SneakyThrows
+    public Term shallowClone() {
+        Term term = (Term) super.clone();
+        term.terms = terms == null ? null : new ArrayList<>(terms);
+        term.options = options == null ? null : new ArrayList<>(options);
+        return term;
+    }
+
     @Override
     @SneakyThrows
     public Term clone() {
