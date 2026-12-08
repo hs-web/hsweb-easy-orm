@@ -58,13 +58,19 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
     }
 
     protected SqlFragments createByColumn(RDBColumnMetadata column, String owner, Term term, boolean strict) {
+        QueryOperatorParameter query = new QueryOperatorParameter();
+        query.setContext(Collections.singletonMap(QueryOperatorParameter.STRICT_TERM_KEY, strict));
+        return createByColumn(column, owner, term, query);
+    }
+
+    protected SqlFragments createByColumn(RDBColumnMetadata column, String owner, Term term, QueryOperatorParameter query) {
         if (column != null) {
             TermFragmentBuilder builder = column.findFeature(createFeatureId(term.getTermType())).orElse(null);
             if (builder != null) {
                 return builder
-                    .createFragments(createColumnFullName(column, owner), column, term);
+                    .createFragments(createColumnFullName(column, owner), column, term, query);
             }
-            if (strict) {
+            if (query.isStrictTerm()) {
                 throw unsupportedTerm(column, term);
             }
         }
@@ -77,14 +83,14 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
             .findJoin(arr[0]) //先找join的表
             .flatMap(join -> parameter.findTable(metaData, join.getTarget())
                 .flatMap(tableOrView -> tableOrView.getColumn(arr[1]))
-                .map(column -> createByColumn(column, join.getAlias(), term, parameter.isStrictTerm())))
+                .map(column -> createByColumn(column, join.getAlias(), term, parameter)))
             .orElseGet(() -> {//外键关联查询
                 return metaData
                     .getForeignKey(arr[0])
                     .flatMap(key -> key
                         .getSource()
                         .findFeature(ForeignKeyTermFragmentBuilder.ID)
-                        .map(builder -> builder.createFragments(parameter.getFromAlias(), key, createForeignKeyTerm(key, term))))
+                        .map(builder -> builder.createFragments(parameter.getFromAlias(), key, createForeignKeyTerm(key, term), parameter)))
                     .orElseGet(() -> strictOrEmpty(parameter,
                                                    "Unsupported term " + term.getTermType() +
                                                        " for join or foreign key " + arr[0] + "." + arr[1]));
@@ -108,7 +114,7 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
 
         RDBColumnMetadata column = metaData.getColumn(columnName).orElse(null);
         if (column != null) {
-            return createByColumn(column, parameter.getFromAlias(), term, parameter.isStrictTerm());
+            return createByColumn(column, parameter.getFromAlias(), term, parameter);
         }
 
         List<SelectColumn> cols = parameter.getSelect();
@@ -125,7 +131,7 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
                 }
                 column = metaData.getColumn(selectColumnName).orElse(null);
                 if (column != null) {
-                    return createByColumn(column, parameter.getFromAlias(), term, parameter.isStrictTerm());
+                    return createByColumn(column, parameter.getFromAlias(), term, parameter);
                 }
             }
         }
@@ -137,7 +143,7 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
                 .flatMap(joinTable -> joinTable.getColumn(cname))
                 .orElse(null);
             if (joinColumn != null) {
-                return createByColumn(joinColumn, join.getAlias(), term, parameter.isStrictTerm());
+                return createByColumn(joinColumn, join.getAlias(), term, parameter);
             }
         }
 

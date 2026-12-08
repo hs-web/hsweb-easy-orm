@@ -22,6 +22,12 @@ public class DefaultForeignKeyTermFragmentBuilder implements ForeignKeyTermFragm
 
     @SuppressWarnings("all")
     public SqlFragments createFragments(String tableName, ForeignKeyMetadata key, List<Term> terms) {
+        return createFragments(tableName, key, terms, new QueryOperatorParameter());
+    }
+
+    @Override
+    public SqlFragments createFragments(String tableName, ForeignKeyMetadata key, List<Term> terms,
+                                       QueryOperatorParameter query) {
 
         PrepareSqlFragments sqlFragments = PrepareSqlFragments.of()
                 .addSql("exists(");
@@ -29,6 +35,8 @@ public class DefaultForeignKeyTermFragmentBuilder implements ForeignKeyTermFragm
                 .findFeature(QuerySqlBuilder.ID)
                 .ifPresent(builder -> {
                     QueryOperatorParameter parameter = new QueryOperatorParameter();
+                    parameter.setContext(query.getContext() == null ? null : new HashMap<>(query.getContext()));
+                    parameter.setTableBindings(query.getTableBindings());
                     parameter.getSelect().add(NativeSelectColumn.of("1"));
                     parameter.setFrom(key.getTarget().getName());
                     parameter.setFromAlias(key.getAlias());

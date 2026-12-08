@@ -59,4 +59,15 @@ public class DefaultForeignKeyTermFragmentBuilderTest {
 
     }
 
+    @Test
+    public void strictForeignKeyQueriesRejectUnknownChildConditions() {
+        var query = new org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter();
+        query.setContext(java.util.Map.of(org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter.STRICT_TERM_KEY, true));
+        var terms = java.util.List.of(Term.of("missing", "eq", "value"));
+        Assert.assertThrows(UnsupportedOperationException.class,
+            () -> builder.createFragments("test", foreignKeyMetadata, terms, query));
+        query.setContext(java.util.Map.of());
+        Assert.assertFalse(builder.createFragments("test", foreignKeyMetadata, terms, query).isEmpty());
+    }
+
 }
