@@ -120,8 +120,10 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
             return fetchBatches(query, resultContext, transformer, size,
                 Math.toIntExact(offset / size), (int) (offset % size), remaining);
         }
-        query.when(!one && param.isPaging(), operator -> operator.paging(param.getPageIndex(), param.getPageSize()));
-        Flux<T> rows = readRows(query, resultContext.getOperation()).transform(source -> one ? source.take(1) : source);
+        if (one) query.paging(0, 1);
+        else if (param.isPaging()) query.paging(param.getPageIndex(), param.getPageSize());
+        // Limit native rows without cancelling the query's transaction after its first value.
+        Flux<T> rows = readRows(query, resultContext.getOperation());
         return transformer == null ? rows : transformer.transform(rows, resultContext);
     }
 

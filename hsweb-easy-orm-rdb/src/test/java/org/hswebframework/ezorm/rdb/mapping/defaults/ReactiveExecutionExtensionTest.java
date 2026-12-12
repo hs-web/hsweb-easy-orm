@@ -55,6 +55,8 @@ public class ReactiveExecutionExtensionTest {
     private H2R2dbcConnectionProvider provider;
     private RDBTableMetadata table;
     private DefaultReactiveRepository<TestEntity, String> repository;
+    private final AtomicInteger nativeCompletions = new AtomicInteger();
+    private final AtomicInteger nativeCancellations = new AtomicInteger();
 
     @Before
     public void setUp() {
@@ -63,7 +65,13 @@ public class ReactiveExecutionExtensionTest {
         H2SchemaMetadata schema = new H2SchemaMetadata("PUBLIC");
         database.addSchema(schema);
         database.setCurrentSchema(schema);
-        database.addFeature(new TestReactiveSqlExecutor(provider));
+        database.addFeature(new TestReactiveSqlExecutor(provider) {
+            @Override
+            protected <T> Flux<T> doInConnection(java.util.function.Function<io.r2dbc.spi.Connection, org.reactivestreams.Publisher<T>> handler) {
+                return super.doInConnection(handler).doOnComplete(nativeCompletions::incrementAndGet)
+                    .doOnCancel(nativeCancellations::incrementAndGet);
+            }
+        });
         DefaultDatabaseOperator operator = DefaultDatabaseOperator.of(database);
         operator.ddl().createOrAlter("entity_test")
                 .addColumn("id").primaryKey().varchar(32).commit()
@@ -85,6 +93,16 @@ public class ReactiveExecutionExtensionTest {
     @After
     public void close() {
         provider.getConnection().flatMap(connection -> Mono.from(connection.close())).block();
+    }
+
+    @Test
+    public void fetchOneLimitsNativeRowsAndCompletesWithoutCancelling() {
+        nativeCompletions.set(0);
+        nativeCancellations.set(0);
+        assertEquals("3", repository.createQuery().orderBy(SortOrder.desc("id")).fetchOne().block().getId());
+        assertNull(repository.createQuery().where("id", "absent").fetchOne().block());
+        assertEquals(2, nativeCompletions.get());
+        assertEquals(0, nativeCancellations.get());
     }
 
     @Test
