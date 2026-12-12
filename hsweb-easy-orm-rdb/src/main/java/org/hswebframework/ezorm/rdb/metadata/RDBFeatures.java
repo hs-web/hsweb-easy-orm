@@ -8,8 +8,11 @@ import org.hswebframework.ezorm.rdb.operator.builder.fragments.query.QuerySqlBui
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.query.QuerySqlFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.query.QueryTermsFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.term.*;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ReactiveConditionalUpdateReturning;
 
 public interface RDBFeatures {
+
+    FeatureId<ReactiveConditionalUpdateReturning> conditionalUpdateReturning = ReactiveConditionalUpdateReturning.ID;
 
 
     FeatureId<QuerySqlFragmentBuilder> where = FeatureId.of(QuerySqlFragmentBuilder.where);
