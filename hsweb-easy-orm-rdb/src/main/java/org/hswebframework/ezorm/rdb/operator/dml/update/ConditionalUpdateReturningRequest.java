@@ -16,6 +16,7 @@ public record ConditionalUpdateReturningRequest(
     RDBTableMetadata table,
     QueryOperatorParameter candidates,
     UpdateOperatorParameter mutation,
+    List<String> identity,
     List<String> returning,
     int limit) {
 
@@ -23,7 +24,12 @@ public record ConditionalUpdateReturningRequest(
         table = Objects.requireNonNull(table, "table");
         candidates = Objects.requireNonNull(candidates, "candidates");
         mutation = Objects.requireNonNull(mutation, "mutation");
+        identity = identity == null ? List.of() : List.copyOf(identity);
+        if (identity.isEmpty()) throw new IllegalArgumentException("identity must not be empty");
         returning = returning == null ? List.of() : List.copyOf(returning);
+        if (returning.isEmpty() || returning.stream().distinct().count() != returning.size()) {
+            throw new IllegalArgumentException("Returning columns must be non-empty and distinct");
+        }
         if (limit < 1) throw new IllegalArgumentException("limit must be greater than zero");
     }
 }

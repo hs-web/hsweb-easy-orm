@@ -7,6 +7,14 @@
 
 # 场景
 
+## 有限条件更新与返回值
+
+`hsweb-easy-orm-rdb` 的 `ReactiveConditionalUpdateReturning` 负责在调用方事务中有序、限量选择候选，按条件更新并返回成功行。通过 `table.findFeatureNow(ReactiveConditionalUpdateReturning.ID)` 获取实现。使用 `ConditionalUpdateReturningRequest` 指定单表条件、排序、包含完整主键的标识列、修改和返回列。标识列不可修改。返回值按请求列名映射，保持修改前的候选顺序。调用方负责事务、业务身份、租约和重试。
+
+PostgreSQL 通过一条语句执行锁定、更新和返回，跳过已锁行。其他方言按原生分页选取有限候选，逐行按标识和原条件复核更新，仅回读命中的行。并发冲突可能使实际返回数小于请求上限。
+
+## 表绑定
+
 查询可通过 `query.bindTables(new QueryTableBindings(tables))` 在服务端显式绑定本次操作的表映射，
 JOIN 继续通过 `query.join(...)` 声明。FROM、JOIN、条件、投影和排序共用该映射，不替换共享 schema；
 没有绑定时沿用原查找行为。绑定只保留在查询操作和其 clone 中，不进入 `QueryParam.context`，

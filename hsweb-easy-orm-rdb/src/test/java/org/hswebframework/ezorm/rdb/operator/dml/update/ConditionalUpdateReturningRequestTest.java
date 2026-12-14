@@ -12,7 +12,7 @@ public class ConditionalUpdateReturningRequestTest {
     @Test public void requestContainsOnlyDatabaseMutationShape() {
         var table = new RDBTableMetadata("task");
         var request = new ConditionalUpdateReturningRequest(table, new QueryOperatorParameter(),
-            new UpdateOperatorParameter(), List.of("id", "state"), 16);
+            new UpdateOperatorParameter(), List.of("id"), List.of("id", "state"), 16);
         assertSame(table, request.table());
         assertEquals(List.of("id", "state"), request.returning());
         assertEquals(16, request.limit());
@@ -20,6 +20,6 @@ public class ConditionalUpdateReturningRequestTest {
 
     @Test public void limitMustBeBounded() {
         assertThrows(IllegalArgumentException.class, () -> new ConditionalUpdateReturningRequest(
-            new RDBTableMetadata("task"), new QueryOperatorParameter(), new UpdateOperatorParameter(), List.of(), 0));
+            new RDBTableMetadata("task"), new QueryOperatorParameter(), new UpdateOperatorParameter(), List.of("id"), List.of(), 0));
     }
 }

@@ -42,7 +42,7 @@ public class MysqlR2dbcConnectionProvider implements R2dbcConnectionProvider {
                         .option(DRIVER, "mysql")
                         .option(HOST, hostUrl.getHost())
                         .option(PORT, hostUrl.getPort())
-                        .option(SSL, false)
+                        .option(SSL, Boolean.getBoolean("test.mysql.ssl"))
                         .option(USER, username)
                         .option(PASSWORD, password)
                         .option(DATABASE, db)

@@ -44,13 +44,23 @@ public class DefaultUpdateSqlBuilder extends AbstractTermsFragmentBuilder<Update
         if (CollectionUtils.isEmpty(parameter.getWhere())) {
             throw new UnsupportedOperationException("unsupported no conditions update");
         }
+        BatchSqlFragments fragments = new BatchSqlFragments();
+        fragments.add(PREFIX).add(assignments(parameter)).add(SqlFragments.WHERE);
+        SqlFragments where = createTermFragments(parameter, parameter.getWhere());
+        if (where.isEmpty()) {
+            throw new UnsupportedOperationException("Unsupported No Conditions update");
+        }
+        return fragments.add(where).toRequest();
+    }
+
+    /** 复用更新列的编码、表达式和权限检查，方言可组合不同的返回行语法。 */
+    public SqlFragments assignments(UpdateOperatorParameter parameter) {
         int columnSize = parameter.getColumns().size();
 
         Set<RDBColumnMetadata> distinctColumns = Sets.newHashSetWithExpectedSize(columnSize);
 
         BatchSqlFragments fragments = new BatchSqlFragments(3 + columnSize, columnSize);
 
-        fragments.add(PREFIX);
         int index = 0;
 
         for (UpdateColumn column : parameter.getColumns()) {
@@ -103,17 +113,7 @@ public class DefaultUpdateSqlBuilder extends AbstractTermsFragmentBuilder<Update
         if (index == 0) {
             throw new UnsupportedOperationException("No columns are updated");
         }
-        fragments.add(SqlFragments.WHERE);
-
-        SqlFragments where = createTermFragments(parameter, parameter.getWhere());
-
-        if (where.isEmpty()) {
-            throw new UnsupportedOperationException("Unsupported No Conditions update");
-        }
-
-        fragments.add(where);
-
-        return fragments.toRequest();
+        return fragments;
     }
 
     @Override
