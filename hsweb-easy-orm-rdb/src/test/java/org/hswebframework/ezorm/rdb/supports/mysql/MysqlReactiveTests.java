@@ -1,6 +1,5 @@
 package org.hswebframework.ezorm.rdb.supports.mysql;
 
-import io.r2dbc.spi.Connection;
 import io.r2dbc.spi.Statement;
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.exception.DuplicateKeyException;
@@ -14,7 +13,6 @@ import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.supports.BasicReactiveTests;
 import org.hswebframework.ezorm.rdb.supports.BasicTestEntity;
 import org.junit.Test;
-import reactor.core.publisher.SignalType;
 import reactor.test.StepVerifier;
 
 import java.time.LocalDateTime;
@@ -39,11 +37,6 @@ public class MysqlReactiveTests extends BasicReactiveTests {
     protected ReactiveSqlExecutor getSqlExecutor() {
 
         return new TestReactiveSqlExecutor(new MysqlR2dbcConnectionProvider()) {
-            @Override
-            protected void releaseConnection(SignalType type, Connection connection) {
-                super.releaseConnection(type, connection);
-            }
-
             @Override
             protected void bindNull(Statement statement, int index, Class type) {
                 if (type == Date.class) {

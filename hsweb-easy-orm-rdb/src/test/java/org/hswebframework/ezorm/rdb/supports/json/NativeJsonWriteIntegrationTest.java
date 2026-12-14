@@ -99,7 +99,7 @@ public class NativeJsonWriteIntegrationTest {
         }));
         metadata.addFeature(new TestReactiveSqlExecutor(new R2dbcConnectionProvider() {
             @Override public Mono<io.r2dbc.spi.Connection> getConnection() { return Mono.just(reactive); }
-            @Override public void releaseConnection(io.r2dbc.spi.Connection connection) { }
+            @Override public Mono<Void> releaseConnection(io.r2dbc.spi.Connection connection) { return Mono.empty(); }
         }) {
             @Override protected SqlRequest convertRequest(SqlRequest request) {
                 return postgres ? super.convertRequest(request) : request;

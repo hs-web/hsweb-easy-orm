@@ -7,5 +7,7 @@ public interface R2dbcConnectionProvider {
 
     Mono<Connection> getConnection();
 
-    void releaseConnection(Connection connection);
+    default Mono<Void> releaseConnection(Connection connection) {
+        return Mono.from(connection.close());
+    }
 }

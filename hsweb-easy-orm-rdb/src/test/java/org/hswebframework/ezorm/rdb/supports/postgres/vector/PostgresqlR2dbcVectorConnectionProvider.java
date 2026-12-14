@@ -47,8 +47,4 @@ public class PostgresqlR2dbcVectorConnectionProvider implements R2dbcConnectionP
         return connectionSupplier.get();
     }
 
-    @Override
-    public void releaseConnection(Connection connection) {
-        connection.close();
-    }
 }

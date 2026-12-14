@@ -55,8 +55,4 @@ public class MysqlR2dbcConnectionProvider implements R2dbcConnectionProvider {
         return Mono.defer(() -> Mono.from(connectionFactory.create()));
     }
 
-    @Override
-    public void releaseConnection(Connection connection) {
-        connection.close();
-    }
 }
