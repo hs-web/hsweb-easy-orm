@@ -108,7 +108,7 @@ public class ColumnValueConversionTest {
         metadata.addFeature(new TestSyncSqlExecutor(jdbc));
         metadata.addFeature(new TestReactiveSqlExecutor(new R2dbcConnectionProvider() {
             @Override public Mono<Connection> getConnection() { return Mono.just(reactive); }
-            @Override public void releaseConnection(Connection connection) { }
+            @Override public Mono<Void> releaseConnection(Connection connection) { return Mono.empty(); }
         }));
         database = DefaultDatabaseOperator.of(metadata);
         JpaEntityTableMetadataParser parser = new JpaEntityTableMetadataParser();

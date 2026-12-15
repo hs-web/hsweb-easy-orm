@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.dml.update.LockingConditionalUpdateReturning;
 import org.hswebframework.ezorm.rdb.supports.json.JsonValueFunctionFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.CompositeExceptionTranslation;
 import org.hswebframework.ezorm.rdb.utils.FeatureUtils;
@@ -16,6 +17,7 @@ public class MysqlSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new MysqlCreateTableSqlBuilder());
         addFeature(new MysqlAlterTableSqlBuilder());
         addFeature(new MysqlPaginator());
+        addFeature(new LockingConditionalUpdateReturning());
 
         addFeature(new MysqlIndexMetadataParser(this));
         addFeature(new MysqlTableMetadataParser(this));

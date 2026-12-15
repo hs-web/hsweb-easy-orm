@@ -58,7 +58,7 @@ public class OracleR2dbcConnectionProvider implements R2dbcConnectionProvider {
     }
 
     @Override
-    public void releaseConnection(Connection connection) {
-        connections.add(Mono.just(connection));
+    public Mono<Void> releaseConnection(Connection connection) {
+        return Mono.fromRunnable(() -> connections.add(Mono.just(connection)));
     }
 }

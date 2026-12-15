@@ -52,8 +52,4 @@ public class OpengaussR2dbcConnectionProvider implements R2dbcConnectionProvider
         return connectionSupplier.get();
     }
 
-    @Override
-    public void releaseConnection(Connection connection) {
-        connection.close();
-    }
 }

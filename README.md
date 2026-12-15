@@ -7,6 +7,18 @@
 
 # 场景
 
+## 有限条件更新与返回值
+
+`hsweb-easy-orm-rdb` 的 `ReactiveConditionalUpdateReturning` 负责在调用方事务中有序、限量选择候选，按条件更新并返回成功行。通过 `table.findFeatureNow(ReactiveConditionalUpdateReturning.ID)` 获取实现。使用 `ConditionalUpdateReturningRequest` 指定单表条件、排序、包含完整主键的标识列、修改和返回列。标识列不可修改。返回值按请求列名映射，保持修改前的候选顺序。调用方负责事务、业务身份、租约和重试。
+
+- PostgreSQL 和 openGauss 行存通过一条语句锁定、更新并返回，跳过已锁行。
+- MySQL 5.7/8（InnoDB）和 Oracle 的单列非数组主键请求只选取并锁定一次候选。按实际命中顺序每批最多 1000 个标识，在同一事务中串行复核更新、回读并恢复原顺序。MySQL 等待行锁。Oracle 先限量再跳过已锁行，可能返回不足一批。请为过滤与排序列建立合适索引以限制锁扫描范围。
+- 其他方言和不适用的请求按原生分页选取候选，逐行按标识和原条件复核更新，仅回读命中的行。
+
+调用方须让所有语句使用同一事务连接，异常时回滚。批量更新需要驱动返回匹配行数。更新数或回读标识与锁定记录不符时，整次操作失败，调用方须回滚所有批次，不自动重发。
+
+## 表绑定
+
 查询可通过 `query.bindTables(new QueryTableBindings(tables))` 在服务端显式绑定本次操作的表映射，
 JOIN 继续通过 `query.join(...)` 声明。FROM、JOIN、条件、投影和排序共用该映射，不替换共享 schema；
 没有绑定时沿用原查找行为。绑定只保留在查询操作和其 clone 中，不进入 `QueryParam.context`，

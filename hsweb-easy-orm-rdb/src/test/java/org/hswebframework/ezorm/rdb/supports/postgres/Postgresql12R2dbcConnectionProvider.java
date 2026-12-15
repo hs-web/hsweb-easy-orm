@@ -62,8 +62,4 @@ public class Postgresql12R2dbcConnectionProvider implements R2dbcConnectionProvi
         return connectionSupplier.get();
     }
 
-    @Override
-    public void releaseConnection(Connection connection) {
-        connection.close();
-    }
 }

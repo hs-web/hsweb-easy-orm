@@ -42,16 +42,12 @@ public class TestReactiveSqlExecutor extends R2dbcReactiveSqlExecutor {
 
     @Override
     protected <T> Flux<T> doInConnection(Function<Connection, Publisher<T>> handler) {
-        return Flux.usingWhen(
-            provider.getConnection(),
-            handler,
-            c -> Mono.fromRunnable(() -> provider.releaseConnection(c)));
+        return Flux.usingWhen(getConnection(), handler, provider::releaseConnection);
     }
 
     @Override
     protected void releaseConnection(SignalType type, Connection connection) {
-        log.debug("release connection {}", connection);
-        provider.releaseConnection(connection);
+        // doInConnection 统一管理完成、异常和取消时的异步清理。
     }
 
     @Override

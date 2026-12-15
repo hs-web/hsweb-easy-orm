@@ -28,7 +28,7 @@ public class H2R2dbcConnectionProvider implements R2dbcConnectionProvider {
     }
 
     @Override
-    public void releaseConnection(Connection connection) {
-
+    public Mono<Void> releaseConnection(Connection connection) {
+        return Mono.empty();
     }
 }

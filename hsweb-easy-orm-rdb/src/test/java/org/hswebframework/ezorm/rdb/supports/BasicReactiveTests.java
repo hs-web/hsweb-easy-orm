@@ -26,6 +26,14 @@ import org.hswebframework.ezorm.rdb.operator.DatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.dml.Terms;
+import org.hswebframework.ezorm.core.param.Term;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
+import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ConditionalUpdateReturningRequest;
+import org.hswebframework.ezorm.rdb.operator.dml.update.NativeSqlUpdateColumn;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ReactiveConditionalUpdateReturning;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateColumn;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
 import org.hswebframework.ezorm.rdb.operator.dml.insert.InsertOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.query.NativeSelectColumn;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SelectColumn;
@@ -54,6 +62,7 @@ import static org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder.desc;
 public abstract class BasicReactiveTests {
 
     protected ReactiveRepository<BasicTestEntity, String> repository;
+    private RDBTableMetadata entityTable;
     protected ReactiveRepository<Record, String> addressRepository;
 
     protected abstract RDBSchemaMetadata getSchema();
@@ -148,9 +157,43 @@ public abstract class BasicReactiveTests {
                                .orElseThrow(NullPointerException::new));
 
         repository = new DefaultReactiveRepository<>(operator, table, BasicTestEntity.class, wrapper);
+        entityTable = table;
         addressRepository = operator.dml().createReactiveRepository("test_address");
 
 
+    }
+
+    @Test
+    public void testConditionalUpdateReturning() {
+        for (String id : java.util.List.of("a", "c", "b")) {
+            repository.insert(BasicTestEntity.builder().id(id).name("before").state((byte) 1)
+                .addressId("ref-" + id).build()).block();
+        }
+        var query = new QueryOperatorParameter();
+        query.getWhere().add(Term.of("state", "eq", 1));
+        query.getOrderBy().add(SortOrder.desc("id"));
+        var mutation = new UpdateOperatorParameter();
+        var name = new UpdateColumn();
+        name.setColumn("name");
+        name.setValue("after");
+        mutation.getColumns().add(name);
+        mutation.getColumns().add(NativeSqlUpdateColumn.increment(entityTable.getColumnNow("state"), 1));
+        var request = new ConditionalUpdateReturningRequest(entityTable, query, mutation,
+            java.util.List.of("id"), java.util.List.of("addressId", "name", "state"), 2);
+        var feature = entityTable.findFeatureNow(ReactiveConditionalUpdateReturning.ID);
+        var operation = feature.execute(request);
+        var batch = operation.block();
+        Assert.assertEquals(java.util.List.of("ref-c", "ref-b"),
+            batch.stream().map(row -> row.get("addressId")).collect(Collectors.toList()));
+        for (var row : batch) {
+            Assert.assertEquals("after", row.get("name"));
+            Assert.assertEquals(2, ((Number) row.get("state")).intValue());
+            Assert.assertEquals(3, row.size());
+        }
+        Assert.assertEquals("ref-a", operation.block().get(0).get("addressId"));
+        Assert.assertTrue(operation.block().isEmpty());
+        Assert.assertTrue(query.getSelect().isEmpty());
+        Assert.assertTrue(mutation.getWhere().isEmpty());
     }
 
     @Test
