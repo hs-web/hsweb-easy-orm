@@ -125,10 +125,15 @@ public class SortOrderFragmentBuilder implements QuerySqlFragmentBuilder {
         }
 
         return metadata.getColumn(column)
-                       .map(orderColumn -> builder.apply(orderColumn.getFullName(parameter.getFromAlias()), orderColumn, order))
+                       .map(orderColumn -> builder.apply(columnName(parameter, orderColumn), orderColumn, order))
                        .orElse(EmptySqlFragments.INSTANCE);
     }
 
+
+    /** 派生表可将原列映射到投影名，排序方向、优先值和空值规则保持一致。 */
+    protected String columnName(QueryOperatorParameter parameter, RDBColumnMetadata column) {
+        return column.getFullName(parameter.getFromAlias());
+    }
 
     @Override
     public String getId() {

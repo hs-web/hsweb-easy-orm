@@ -18,12 +18,13 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
@@ -34,13 +35,11 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
 
     @Override
     public final Mono<List<Map<String, Object>>> execute(ConditionalUpdateReturningRequest request) {
-        return Mono.defer(() -> {
-            validate(request);
-            return execute(request, request.table().findFeatureNow(ReactiveSqlExecutor.ID));
-        });
+        return Mono.defer(() -> execute(request, prepare(request),
+                                        request.table().findFeatureNow(ReactiveSqlExecutor.ID)));
     }
 
-    private static void validate(ConditionalUpdateReturningRequest request) {
+    private static QueryOperatorParameter prepare(ConditionalUpdateReturningRequest request) {
         var table = request.table();
         var source = request.candidates();
         if ((source.getFrom() != null && !source.getFrom().equals(table.getName()))
@@ -48,7 +47,7 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
             || source.getPageIndex() != null && source.getPageIndex() != 0) {
             throw new IllegalArgumentException("Only a single table and the first page are supported");
         }
-        Set<RDBColumnMetadata> keys = new HashSet<>();
+        Set<RDBColumnMetadata> keys = new LinkedHashSet<>();
         for (String id : request.identity()) keys.add(table.getColumnNow(id));
         var primary = table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).toList();
         if (primary.isEmpty() || !keys.containsAll(primary) || keys.size() != request.identity().size()) {
@@ -62,45 +61,38 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
         }
         if (request.mutation().getColumns().isEmpty()) throw new IllegalArgumentException("No update columns");
         for (var column : request.returning()) table.getColumnNow(column);
+        var query = projection(table, request.identity());
+        addConditions(request, query.getWhere());
         for (var order : source.getOrderBy()) {
             if (order.getFunction() != null) throw new IllegalArgumentException("Only column ordering is supported");
-            table.getColumnNow(order.getColumn());
+            var column = table.getColumnNow(order.getColumn());
+            // 优先值只给记录分组，同组仍需按标识补序。列名和别名按同一列处理。
+            if (order.getValue() == null) keys.remove(column);
+            query.getOrderBy().add(order);
         }
+        for (var key : keys) query.getOrderBy().add(SortOrder.asc(key.getName()));
+        query.setPageIndex(0);
+        query.setPageSize(request.limit());
+        return query;
     }
 
     protected Mono<List<Map<String, Object>>> execute(ConditionalUpdateReturningRequest request,
-                                                       ReactiveSqlExecutor sql) {
-        var query = candidates(request, request.identity());
-        // 共享事务连接上必须先读完前一条语句，结果集大小由 SQL 分页和请求上限共同约束。
-        return readCandidates(sql, query, request.limit())
+                                                       QueryOperatorParameter candidates, ReactiveSqlExecutor sql) {
+        var query = build(request.table(), candidates);
+        return readCandidates(sql, query, request.limit(), row -> project(row, request.identity()))
             .flatMapMany(Flux::fromIterable)
-            .concatMap(row -> updateOne(request, sql, project(row, request.identity())), 1)
+            .concatMap(id -> updateOne(request, sql, id), 1)
             .collectList();
     }
 
-    static Mono<List<Map<String, Object>>> readCandidates(ReactiveSqlExecutor sql, SqlRequest query, int limit) {
-        // SQL 已分页。多留一个位置以接收正常完成信号，避免满批时取消连接上的结果集。
+    // 共享连接上先消费完候选，只保留标识。满批正常完成，仅在 SQL 实际越界时中断。
+    static <T> Mono<List<T>> readCandidates(ReactiveSqlExecutor sql, SqlRequest query, int limit,
+                                             Function<Map<String, Object>, T> key) {
         return sql.select(query, ResultWrappers.map())
-                  .take((long) limit + 1)
-                  .collectList()
-                  .map(rows -> {
-                      if (rows.size() > limit) throw new IllegalStateException("Candidate limit exceeded");
-                      return rows;
+                  .collect(ArrayList::new, (rows, row) -> {
+                      if (rows.size() == limit) throw new IllegalStateException("Candidate limit exceeded");
+                      rows.add(key.apply(row));
                   });
-    }
-
-    protected static SqlRequest candidates(ConditionalUpdateReturningRequest request, List<String> columns) {
-        var query = projection(request.table(), columns);
-        query.getWhere().addAll(conditions(request));
-        query.getOrderBy().addAll(request.candidates().getOrderBy());
-        for (String id : request.identity()) {
-            if (query.getOrderBy().stream().noneMatch(order -> order.getColumn().equals(id))) {
-                query.getOrderBy().add(SortOrder.asc(id));
-            }
-        }
-        query.setPageIndex(0);
-        query.setPageSize(request.limit());
-        return build(request.table(), query);
     }
 
     static QueryOperatorParameter projection(RDBTableMetadata table, List<String> columns) {
@@ -112,12 +104,11 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
         return query;
     }
 
-    static SqlRequest build(RDBTableMetadata table, QueryOperatorParameter query) {
+    protected static SqlRequest build(RDBTableMetadata table, QueryOperatorParameter query) {
         return table.getSchema().findFeatureNow(QuerySqlBuilder.ID).build(query);
     }
 
-    static List<Term> conditions(ConditionalUpdateReturningRequest request) {
-        var conditions = new ArrayList<Term>();
+    private static void addConditions(ConditionalUpdateReturningRequest request, List<Term> conditions) {
         // 分组后再追加主键，保证 (A OR B) AND id = ? 不会扩大更新范围。
         for (var source : List.of(request.candidates().getWhere(), request.mutation().getWhere())) {
             if (source.isEmpty()) continue;
@@ -125,14 +116,18 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
             for (var term : source) group.getTerms().add(term.clone());
             conditions.add(group);
         }
-        return conditions;
+    }
+
+    static UpdateOperatorParameter mutation(ConditionalUpdateReturningRequest request) {
+        var mutation = new UpdateOperatorParameter();
+        mutation.getColumns().addAll(request.mutation().getColumns());
+        addConditions(request, mutation.getWhere());
+        return mutation;
     }
 
     private Mono<Map<String, Object>> updateOne(ConditionalUpdateReturningRequest request, ReactiveSqlExecutor sql,
                                                 Map<String, Object> identity) {
-        var mutation = new UpdateOperatorParameter();
-        mutation.getColumns().addAll(request.mutation().getColumns());
-        mutation.getWhere().addAll(conditions(request));
+        var mutation = mutation(request);
         identity.forEach((column, value) -> {
             if (value == null) throw new IllegalStateException("Null identity column: " + column);
             mutation.getWhere().add(Term.of(column, "eq", value));

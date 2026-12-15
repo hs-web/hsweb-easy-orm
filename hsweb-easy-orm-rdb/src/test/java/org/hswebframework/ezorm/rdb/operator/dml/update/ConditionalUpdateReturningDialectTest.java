@@ -12,6 +12,7 @@ import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
+import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.kingbase.mysql.KingbaseMysqlSchemaMetadata;
 import org.hswebframework.ezorm.rdb.supports.mssql.SqlServerSchemaMetadata;
@@ -26,6 +27,7 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.sql.JDBCType;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -104,55 +106,114 @@ public class ConditionalUpdateReturningDialectTest {
     }
 
     @Test
-    public void usesDialectPaginationAndReturnsOnlyTheWinningRows() {
-        check(new MysqlSchemaMetadata("test"), Dialect.MYSQL, "limit", 3);
-        check(new KingbaseMysqlSchemaMetadata("test"), Dialect.KINGBASE_MYSQL, "limit", 4);
-        check(new OpengaussSchemaMetadata("public"), OpengaussDialect.global, "skip locked", 1);
-        check(new OracleSchemaMetadata("test"), Dialect.ORACLE, "rownum", 3);
-        check(new SqlServerSchemaMetadata("dbo"), Dialect.MSSQL, "fetch", 4);
-        check(new PostgresqlSchemaMetadata("public"), Dialect.POSTGRES, "skip locked", 1);
+    public void usesDialectPagination() {
+        checkSelection(new MysqlSchemaMetadata("test"), Dialect.MYSQL, "limit", "for update");
+        checkSelection(new KingbaseMysqlSchemaMetadata("test"), Dialect.KINGBASE_MYSQL, "limit");
+        checkSelection(new OpengaussSchemaMetadata("public"), OpengaussDialect.global, "skip locked", "returning");
+        checkSelection(new OracleSchemaMetadata("test"), Dialect.ORACLE, "rownum", "skip locked");
+        checkSelection(new SqlServerSchemaMetadata("dbo"), Dialect.MSSQL, "fetch");
+        checkSelection(new PostgresqlSchemaMetadata("public"), Dialect.POSTGRES, "skip locked", "returning");
     }
 
-    private void check(RDBSchemaMetadata schema, Dialect dialect, String paging, int calls) {
+    private void checkSelection(RDBSchemaMetadata schema, Dialect dialect, String... fragments) {
+        var sql = new Statements();
+        var request = request(schema, dialect, sql, 2);
+        var feature = request.table().findFeatureNow(ReactiveConditionalUpdateReturning.ID);
+        sql.rows.add(List.of());
+        assertTrue(feature.execute(request).block().isEmpty());
+        assertEquals(1, sql.statements.size());
+        String selection = sql.statements.get(0).getSql().toLowerCase(Locale.ROOT);
+        for (String fragment : fragments) assertTrue(selection, selection.contains(fragment));
+        request.mutation().getColumns().iterator().next().setColumn("id");
+        assertThrows(IllegalArgumentException.class, () -> feature.execute(request).block());
+    }
+
+    @Test
+    public void laterBatchFailureLeavesEarlierUpdatesInTheSameTransaction() throws Exception {
+        var provider = new H2ConnectionProvider();
+        try (var connection = provider.getConnection(); var statement = connection.createStatement()) {
+            statement.execute("SET MODE MySQL");
+            statement.execute("CREATE TABLE SAMPLE (ROW_ID VARCHAR(8) PRIMARY KEY, DISPLAY_NAME VARCHAR(8), " +
+                              "CHECK (ROW_ID <> '11001' OR DISPLAY_NAME = 'old'))");
+            statement.execute("INSERT INTO SAMPLE SELECT X, 'old' FROM SYSTEM_RANGE(10001,11001)");
+            connection.setAutoCommit(false);
+            var request = request(new MysqlSchemaMetadata("PUBLIC"), Dialect.MYSQL,
+                                  new TestJdbcReactiveSqlExecutor(provider), 1001);
+            var operation = request.table().findFeatureNow(ReactiveConditionalUpdateReturning.ID).execute(request);
+            var failure = assertThrows(RuntimeException.class, operation::block);
+            assertTrue(reactor.core.Exceptions.unwrap(failure) instanceof java.sql.SQLException);
+            try (var rows = statement.executeQuery("SELECT COUNT(*) FROM SAMPLE WHERE DISPLAY_NAME = 'new'")) {
+                assertTrue(rows.next());
+                assertEquals(1000, rows.getInt(1));
+            }
+            connection.rollback();
+            try (var rows = statement.executeQuery("SELECT COUNT(*) FROM SAMPLE WHERE DISPLAY_NAME = 'old'")) {
+                assertTrue(rows.next());
+                assertEquals(1001, rows.getInt(1));
+            }
+        }
+    }
+
+    @Test
+    public void onlyReturnsWinnersAndFinishesReadingAFullPage() {
+        var sql = new Statements();
+        var request = request(new SqlServerSchemaMetadata("dbo"), Dialect.MSSQL, sql, 2);
+        sql.rows.add(List.of(Map.of("EZC0", "a"), Map.of("EZC0", "b")));
+        sql.counts.addAll(List.of(1, 0));
+        sql.rows.add(List.of(Map.of("ezc0", "new")));
+        var rows = request.table().findFeatureNow(ReactiveConditionalUpdateReturning.ID).execute(request).block();
+        assertEquals(List.of(Map.of("displayName", "new")), rows);
+        assertFalse(sql.cancelled);
+        assertEquals(4, sql.statements.size());
+        assertArrayEquals(new Object[]{"new", "old", "a"}, sql.statements.get(1).getParameters());
+    }
+
+    @Test
+    public void partitionsActualKeysAndRejectsInconsistentResultsWithoutRetry() {
+        var sql = new Statements();
+        var request = request(new MysqlSchemaMetadata("test"), Dialect.MYSQL, sql, 4096);
+        var operation = request.table().findFeatureNow(ReactiveConditionalUpdateReturning.ID).execute(request);
+        var keys = List.of(Map.of("EZC0", "a"), Map.of("EZC0", "b"));
+        var a = Map.of("ezc0", "first", "ezc1", "a");
+        var b = Map.of("ezc0", "second", "ezc1", "b");
+        sql.rows.add(keys);
+        sql.counts.add(2);
+        sql.rows.add(List.of(b, a));
+        assertEquals(List.of(Map.of("displayName", "first"), Map.of("displayName", "second")), operation.block());
+        assertEquals(3, sql.statements.size());
+        assertArrayEquals(new Object[]{"new", "old", "a", "b"}, sql.statements.get(1).getParameters());
+
+        sql.rows.add(keys);
+        sql.counts.add(1);
+        assertThrows(IllegalStateException.class, operation::block);
+        assertEquals(5, sql.statements.size());
+        for (var invalid : List.of(List.of(a), List.of(a, a), List.of(a, Map.of("ezc0", "other", "ezc1", "c")))) {
+            sql.rows.add(keys);
+            sql.counts.add(2);
+            sql.rows.add(invalid);
+            assertThrows(IllegalStateException.class, operation::block);
+        }
+    }
+
+    private ConditionalUpdateReturningRequest request(RDBSchemaMetadata schema, Dialect dialect,
+                                                       ReactiveSqlExecutor sql, int limit) {
         var db = new RDBDatabaseMetadata(dialect);
-        var executor = new Statements(calls);
-        db.addFeature(executor);
+        db.addFeature(sql);
         db.addSchema(schema);
         db.setCurrentSchema(schema);
-        var table = schema.newTable("sample");
-        column(table, "id", "id", true);
-        column(table, "display_name", "displayName", false);
+        var table = schema.newTable("SAMPLE");
+        column(table, "ROW_ID", "id", true);
+        column(table, "DISPLAY_NAME", "displayName", false);
         var query = new QueryOperatorParameter();
         query.getWhere().add(Term.of("displayName", "eq", "old"));
+        query.getOrderBy().add(SortOrder.asc("ROW_ID"));
         var mutation = new UpdateOperatorParameter();
         var column = new UpdateColumn();
         column.setColumn("displayName");
         column.setValue("new");
         mutation.getColumns().add(column);
-        var request = new ConditionalUpdateReturningRequest(table, query, mutation,
-            List.of("id"), List.of("displayName"), 2);
-        var feature = table.findFeatureNow(ReactiveConditionalUpdateReturning.ID);
-        var rows = feature.execute(request).block();
-        String selection = executor.statements.get(0).getSql().toLowerCase(Locale.ROOT);
-        assertTrue(selection, selection.contains(paging));
-        assertEquals(calls, executor.statements.size());
-        assertFalse("A full result set must complete normally", executor.cancelled);
-        if (calls == 3) {
-            assertTrue(selection, selection.contains("for update"));
-            assertEquals(List.of(Map.of("displayName", "first"), Map.of("displayName", "second")), rows);
-            assertArrayEquals(new Object[]{"new", "old", "a", "b"}, executor.statements.get(1).getParameters());
-            executor.statements.clear();
-            executor.partial = true;
-            assertThrows(IllegalStateException.class, () -> feature.execute(request).block());
-            assertEquals("Do not read back or retry a partial write", 2, executor.statements.size());
-        } else {
-            assertEquals(List.of(Map.of("displayName", "new")), rows);
-            if (calls == 4) {
-                assertArrayEquals(new Object[]{"new", "old", "a"}, executor.statements.get(1).getParameters());
-            }
-        }
-        column.setColumn("id");
-        assertThrows(IllegalArgumentException.class, () -> feature.execute(request).block());
+        return new ConditionalUpdateReturningRequest(table, query, mutation,
+            List.of("id"), List.of("displayName"), limit);
     }
 
     static void column(RDBTableMetadata table, String name, String alias, boolean key) {
@@ -166,36 +227,22 @@ public class ConditionalUpdateReturningDialectTest {
 
     private static final class Statements implements ReactiveSqlExecutor {
         final List<SqlRequest> statements = new ArrayList<>();
-        final int calls;
+        final ArrayDeque<List<Map<String, String>>> rows = new ArrayDeque<>();
+        final ArrayDeque<Integer> counts = new ArrayDeque<>();
         boolean cancelled;
-        boolean partial;
-
-        Statements(int calls) { this.calls = calls; }
 
         public Mono<Integer> update(Publisher<SqlRequest> requests) {
-            return Mono.from(requests).map(request -> {
-                statements.add(request);
-                if (calls == 3 && !partial) return 2;
-                return statements.size() == 2 ? 1 : 0;
-            });
+            return Mono.from(requests).doOnNext(statements::add).map(ignored -> counts.remove());
         }
 
         public Mono<Void> execute(Publisher<SqlRequest> requests) { throw new AssertionError(); }
 
         @SuppressWarnings("unchecked")
         public <T> Flux<T> select(Publisher<SqlRequest> requests, ResultWrapper<T, ?> wrapper) {
-            return Mono.from(requests).flatMapMany(request -> {
-                statements.add(request);
-                if (calls != 1 && statements.size() == 1) {
-                    return Flux.just((T) Map.of("EZC0", "a"), (T) Map.of("EZC0", "b"))
-                               .doOnCancel(() -> cancelled = true);
-                }
-                if (calls == 3) {
-                    return Flux.just((T) Map.of("ezc0", "second", "ezc1", "b"),
-                                     (T) Map.of("ezc0", "first", "ezc1", "a"));
-                }
-                return Flux.just((T) Map.of("ezc0", "new"));
-            });
+            return Mono.from(requests).doOnNext(statements::add)
+                       .flatMapMany(ignored -> Flux.fromIterable(rows.remove()))
+                       .map(row -> (T) row)
+                       .doOnCancel(() -> cancelled = true);
         }
     }
 }

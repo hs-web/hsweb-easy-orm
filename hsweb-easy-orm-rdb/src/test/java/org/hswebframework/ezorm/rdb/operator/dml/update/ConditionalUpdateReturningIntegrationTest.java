@@ -104,7 +104,8 @@ public class ConditionalUpdateReturningIntegrationTest {
             }
             other.rollback();
             connection.rollback();
-            assertEquals(List.of(b, a), batch.block());
+            query.getOrderBy().add(0, SortOrder.asc("priority").value("y"));
+            assertEquals(List.of(a, b), batch.block());
         } finally {
             try {
                 if (!other.getAutoCommit()) other.rollback();

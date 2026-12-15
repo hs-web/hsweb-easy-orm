@@ -1,11 +1,15 @@
 package org.hswebframework.ezorm.rdb.operator.dml.update;
 
+import com.google.common.collect.Lists;
 import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrappers;
+import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.UpdateSqlBuilder;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.ArrayList;
@@ -13,66 +17,74 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/**
- * 适用于支持锁定读取、不能直接返回多行更新结果的数据库。
- * 三条语句必须使用调用方的同一个事务。锁定后只按原标识回读，排序列可以被修改。
- */
+/** 调用方事务中一次锁定候选，再按原顺序分批更新和回读。 */
 public class LockingConditionalUpdateReturning extends DefaultReactiveConditionalUpdateReturning {
+
+    // Oracle 11g 一个 IN 列表最多 1000 项。只限制每次绑定的标识数，不限制候选数。
+    private static final int BATCH_SIZE = 1000;
 
     @Override
     protected Mono<List<Map<String, Object>>> execute(ConditionalUpdateReturningRequest request,
-                                                       ReactiveSqlExecutor sql) {
+                                                       QueryOperatorParameter candidates, ReactiveSqlExecutor sql) {
         // 复合标识不能拆成独立的 IN，数组不能按对象引用匹配两次查询结果。
-        var keyType = request.table().getColumnNow(request.identity().get(0)).getJavaType();
-        if (request.identity().size() != 1 || request.limit() > 1000 || keyType != null && keyType.isArray()) {
-            return super.execute(request, sql);
+        String id = request.identity().get(0);
+        var keyType = request.table().getColumnNow(id).getJavaType();
+        if (request.identity().size() != 1 || keyType != null && keyType.isArray()) {
+            return super.execute(request, candidates, sql);
         }
-        var query = lock(request, candidates(request, request.identity()));
-        return readCandidates(sql, query, request.limit()).flatMap(rows -> {
-            if (rows.isEmpty()) return Mono.just(List.of());
-            var ids = rows.stream().map(row -> value(row, 0)).toList();
-            var id = request.identity().get(0);
-            var mutation = new UpdateOperatorParameter();
-            mutation.getColumns().addAll(request.mutation().getColumns());
-            mutation.getWhere().addAll(conditions(request));
-            mutation.getWhere().add(Term.of(id, "in", ids));
-            var update = request.table().findFeatureNow(UpdateSqlBuilder.ID).build(mutation);
-            return sql.update(update).flatMap(count -> {
-                // 无法从部分命中数判断成功的标识。交由调用方回滚，不能重发或返回整批。
-                if (count != ids.size()) {
-                    return Mono.error(new IllegalStateException("Locked row count differs from update count: " + count));
-                }
-                return readBack(request, sql, id, ids);
-            });
+        var locked = lock(request.table(), candidates);
+        return readCandidates(sql, locked, request.limit(), row -> value(row, 0)).flatMap(ids -> {
+            if (ids.isEmpty()) return Mono.just(List.of());
+            if (ids.size() <= BATCH_SIZE) return updateBatch(request, sql, id, ids);
+            return Flux.fromIterable(Lists.partition(ids, BATCH_SIZE))
+                       .concatMap(batch -> updateBatch(request, sql, id, batch), 1)
+                       .collect(() -> new ArrayList<>(ids.size()), List::addAll);
         });
     }
 
-    protected SqlRequest lock(ConditionalUpdateReturningRequest request, SqlRequest selected) {
+    protected SqlRequest lock(RDBTableMetadata table, QueryOperatorParameter query) {
+        var selected = build(table, query);
         return new BatchSqlFragments()
             .addSql(selected.getSql(), "for update")
             .addParameter(selected.getParameters())
             .toRequest();
     }
 
+    private Mono<List<Map<String, Object>>> updateBatch(ConditionalUpdateReturningRequest request,
+                                                         ReactiveSqlExecutor sql, String id, List<Object> ids) {
+        var mutation = mutation(request);
+        mutation.getWhere().add(Term.of(id, "in", ids));
+        var update = request.table().findFeatureNow(UpdateSqlBuilder.ID).build(mutation);
+        return sql.update(update).defaultIfEmpty(0).flatMap(count -> {
+            if (count != ids.size()) {
+                return Mono.error(new IllegalStateException("Locked row count differs from update count: " + count));
+            }
+            return readBack(request, sql, id, ids);
+        });
+    }
+
     private Mono<List<Map<String, Object>>> readBack(ConditionalUpdateReturningRequest request,
                                                       ReactiveSqlExecutor sql, String id, List<Object> ids) {
         var columns = new ArrayList<>(request.returning());
-        if (!columns.contains(id)) columns.add(id);
-        int index = columns.indexOf(id);
+        boolean hidden = !columns.contains(id);
+        if (hidden) columns.add(id);
         var query = projection(request.table(), columns);
         query.getWhere().add(Term.of(id, "in", ids));
         var ordered = new LinkedHashMap<Object, Map<String, Object>>();
         for (Object key : ids) ordered.put(key, null);
         return sql.select(build(request.table(), query), ResultWrappers.map())
-                  .concatMap(row -> {
-                      Object key = value(row, index);
-                      return returning(row, request.returning()).doOnNext(result -> ordered.replace(key, result));
-                  }, 1)
-                  .then(Mono.fromSupplier(() -> {
-                      if (ordered.size() != ids.size() || ordered.containsValue(null)) {
+                  .concatMap(row -> returning(row, columns), 1)
+                  .collect(() -> ordered, (results, row) -> {
+                      Object key = hidden ? row.remove(id) : row.get(id);
+                      if (!results.containsKey(key) || results.put(key, row) != null) {
+                          throw new IllegalStateException("Unexpected row in update results");
+                      }
+                  })
+                  .map(results -> {
+                      if (results.size() != ids.size() || results.containsValue(null)) {
                           throw new IllegalStateException("Missing locked row in update results");
                       }
-                      return List.copyOf(ordered.values());
-                  }));
+                      return List.copyOf(results.values());
+                  });
     }
 }

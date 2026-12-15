@@ -20,6 +20,6 @@ public class ConditionalUpdateReturningRequestTest {
 
     @Test public void limitMustBeBounded() {
         assertThrows(IllegalArgumentException.class, () -> new ConditionalUpdateReturningRequest(
-            new RDBTableMetadata("task"), new QueryOperatorParameter(), new UpdateOperatorParameter(), List.of("id"), List.of(), 0));
+            new RDBTableMetadata("task"), new QueryOperatorParameter(), new UpdateOperatorParameter(), List.of("id"), List.of("id"), 0));
     }
 }

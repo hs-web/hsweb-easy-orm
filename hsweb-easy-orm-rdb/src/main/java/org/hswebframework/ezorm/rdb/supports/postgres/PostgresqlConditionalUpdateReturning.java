@@ -3,8 +3,11 @@ package org.hswebframework.ezorm.rdb.supports.postgres;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrappers;
+import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.DefaultUpdateSqlBuilder;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
+import org.hswebframework.ezorm.rdb.operator.dml.query.SelectColumn;
 import org.hswebframework.ezorm.rdb.operator.dml.update.ConditionalUpdateReturningRequest;
 import org.hswebframework.ezorm.rdb.operator.dml.update.DefaultReactiveConditionalUpdateReturning;
 import reactor.core.publisher.Mono;
@@ -18,33 +21,43 @@ import java.util.StringJoiner;
 public final class PostgresqlConditionalUpdateReturning extends DefaultReactiveConditionalUpdateReturning {
 
     @Override
-    protected Mono<List<Map<String, Object>>> execute(ConditionalUpdateReturningRequest request, ReactiveSqlExecutor sql) {
-        return sql.select(buildStatement(request), ResultWrappers.map())
+    protected Mono<List<Map<String, Object>>> execute(ConditionalUpdateReturningRequest request,
+                                                       QueryOperatorParameter candidates, ReactiveSqlExecutor sql) {
+        return sql.select(buildStatement(request, candidates), ResultWrappers.map())
                   .concatMap(row -> returning(row, request.returning()), 1)
                   .collectList();
     }
 
-    private SqlRequest buildStatement(ConditionalUpdateReturningRequest request) {
+    private SqlRequest buildStatement(ConditionalUpdateReturningRequest request, QueryOperatorParameter query) {
         var table = request.table();
-        var columns = new ArrayList<>(request.identity());
-        var order = new StringJoiner(", ");
-        for (var sort : request.candidates().getOrderBy()) {
-            if (!columns.contains(sort.getColumn())) columns.add(sort.getColumn());
-            order.add("s" + columns.indexOf(sort.getColumn()) + " " + sort.getOrder());
-        }
+        var columns = new ArrayList<RDBColumnMetadata>();
         var join = new StringJoiner(" and ");
-        for (int i = 0; i < request.identity().size(); i++) {
-            join.add("t." + table.getColumnNow(columns.get(i)).getQuoteName() + " = picked." + alias(i));
-            order.add("s" + i);
+        for (String id : request.identity()) {
+            var key = table.getColumnNow(id);
+            join.add("t." + key.getQuoteName() + " = picked." + alias(columns.size()));
+            columns.add(key);
         }
-        var selected = candidates(request, columns);
+        // 在修改前的投影上重新排序，复用原排序器的优先值和 NULLS 语义。
+        for (var sort : query.getOrderBy()) {
+            var column = table.getColumnNow(sort.getColumn());
+            if (!columns.contains(column)) {
+                query.getSelect().add(SelectColumn.of(column.getName(), alias(columns.size())));
+                columns.add(column);
+            }
+        }
+        var order = new PostgresqlSortOrderFragmentBuilder(table) {
+            @Override
+            protected String columnName(QueryOperatorParameter parameter, RDBColumnMetadata column) {
+                return "s" + columns.indexOf(column);
+            }
+        }.createFragments(query);
+        var selected = build(table, query);
         var returned = new StringJoiner(", ");
         var projection = new StringJoiner(", ");
         for (int i = 0; i < request.returning().size(); i++) {
             returned.add("t." + table.getColumnNow(request.returning().get(i)).getQuoteName() + " as " + alias(i));
             projection.add(alias(i));
         }
-        // 使用修改前的排序列，避免更新排序字段后改变已选批次的相对顺序。
         for (int i = 0; i < columns.size(); i++) returned.add("picked." + alias(i) + " as s" + i);
         return new BatchSqlFragments()
             .addSql("with picked as (", selected.getSql(), "for update skip locked ), changed as (")
@@ -52,7 +65,7 @@ public final class PostgresqlConditionalUpdateReturning extends DefaultReactiveC
             .addSql("update", table.getFullName(), "as t set")
             .add(DefaultUpdateSqlBuilder.of(table).assignments(request.mutation()))
             .addSql("from picked where", join.toString(), "returning", returned.toString(), ")")
-            .addSql("select", projection.toString(), "from changed order by", order.toString())
+            .addSql("select", projection.toString(), "from changed order by").add(order)
             .toRequest();
     }
 }
