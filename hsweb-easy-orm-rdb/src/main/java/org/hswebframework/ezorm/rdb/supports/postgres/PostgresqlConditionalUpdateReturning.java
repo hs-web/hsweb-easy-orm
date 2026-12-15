@@ -14,8 +14,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.StringJoiner;
 
-/** PostgreSQL 用同一语句锁定候选并返回更新后的投影，避免在并发领取时等待已锁行。 */
-final class PostgresqlConditionalUpdateReturning extends DefaultReactiveConditionalUpdateReturning {
+/** PostgreSQL 和 openGauss 行存用同一语句锁定候选并返回更新后的投影，避免在并发领取时等待已锁行。 */
+public final class PostgresqlConditionalUpdateReturning extends DefaultReactiveConditionalUpdateReturning {
 
     @Override
     protected Mono<List<Map<String, Object>>> execute(ConditionalUpdateReturningRequest request, ReactiveSqlExecutor sql) {

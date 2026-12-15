@@ -72,12 +72,21 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
                                                        ReactiveSqlExecutor sql) {
         var query = candidates(request, request.identity());
         // 共享事务连接上必须先读完前一条语句，结果集大小由 SQL 分页和请求上限共同约束。
-        return sql.select(query, ResultWrappers.map())
-            .take(request.limit())
-            .collectList()
+        return readCandidates(sql, query, request.limit())
             .flatMapMany(Flux::fromIterable)
             .concatMap(row -> updateOne(request, sql, project(row, request.identity())), 1)
             .collectList();
+    }
+
+    static Mono<List<Map<String, Object>>> readCandidates(ReactiveSqlExecutor sql, SqlRequest query, int limit) {
+        // SQL 已分页。多留一个位置以接收正常完成信号，避免满批时取消连接上的结果集。
+        return sql.select(query, ResultWrappers.map())
+                  .take((long) limit + 1)
+                  .collectList()
+                  .map(rows -> {
+                      if (rows.size() > limit) throw new IllegalStateException("Candidate limit exceeded");
+                      return rows;
+                  });
     }
 
     protected static SqlRequest candidates(ConditionalUpdateReturningRequest request, List<String> columns) {
@@ -94,7 +103,7 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
         return build(request.table(), query);
     }
 
-    private static QueryOperatorParameter projection(RDBTableMetadata table, List<String> columns) {
+    static QueryOperatorParameter projection(RDBTableMetadata table, List<String> columns) {
         var query = new QueryOperatorParameter();
         query.setFrom(table.getName());
         query.setTableBindings(new QueryTableBindings(Map.of(table.getName(), table)));
@@ -103,11 +112,11 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
         return query;
     }
 
-    private static SqlRequest build(RDBTableMetadata table, QueryOperatorParameter query) {
+    static SqlRequest build(RDBTableMetadata table, QueryOperatorParameter query) {
         return table.getSchema().findFeatureNow(QuerySqlBuilder.ID).build(query);
     }
 
-    private static List<Term> conditions(ConditionalUpdateReturningRequest request) {
+    static List<Term> conditions(ConditionalUpdateReturningRequest request) {
         var conditions = new ArrayList<Term>();
         // 分组后再追加主键，保证 (A OR B) AND id = ? 不会扩大更新范围。
         for (var source : List.of(request.candidates().getWhere(), request.mutation().getWhere())) {
@@ -162,13 +171,17 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
         return "ezc" + index;
     }
 
+    static Object value(Map<String, Object> row, int index) {
+        String key = alias(index);
+        if (!row.containsKey(key)) key = key.toUpperCase(Locale.ROOT);
+        if (!row.containsKey(key)) throw new IllegalStateException("Missing result column: " + key);
+        return row.get(key);
+    }
+
     protected static Map<String, Object> project(Map<String, Object> row, List<String> columns) {
         var result = new LinkedHashMap<String, Object>();
         for (int i = 0; i < columns.size(); i++) {
-            String key = alias(i);
-            if (!row.containsKey(key)) key = key.toUpperCase(Locale.ROOT);
-            if (!row.containsKey(key)) throw new IllegalStateException("Missing result column: " + columns.get(i));
-            result.put(columns.get(i), row.get(key));
+            result.put(columns.get(i), value(row, i));
         }
         return result;
     }

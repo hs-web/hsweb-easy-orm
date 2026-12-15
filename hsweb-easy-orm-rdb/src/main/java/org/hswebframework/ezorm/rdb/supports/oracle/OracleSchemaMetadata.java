@@ -11,6 +11,7 @@ public class OracleSchemaMetadata extends RDBSchemaMetadata {
     public OracleSchemaMetadata(String name) {
         super(name);
         addFeature(new OraclePaginator());
+        addFeature(new OracleConditionalUpdateReturning());
 
         addFeature(new OracleTableMetadataParser(this));
         addFeature(new OracleAlterTableSqlBuilder());

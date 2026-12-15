@@ -56,8 +56,8 @@ public class ConditionalUpdateReturningDialectTest {
     }
 
     @Test
-    public void executesOpenGaussFallbackInH2PostgreSqlMode() throws Exception {
-        checkTransaction(new OpengaussSchemaMetadata("PUBLIC"), OpengaussDialect.global, "PostgreSQL");
+    public void executesMysqlCompositeKeyFallbackInH2MysqlMode() throws Exception {
+        checkTransaction(new MysqlSchemaMetadata("PUBLIC"), Dialect.MYSQL, "MySQL");
     }
 
     @Test
@@ -105,17 +105,17 @@ public class ConditionalUpdateReturningDialectTest {
 
     @Test
     public void usesDialectPaginationAndReturnsOnlyTheWinningRows() {
-        check(new MysqlSchemaMetadata("test"), Dialect.MYSQL, "limit");
-        check(new KingbaseMysqlSchemaMetadata("test"), Dialect.KINGBASE_MYSQL, "limit");
-        check(new OpengaussSchemaMetadata("public"), OpengaussDialect.global, "limit");
-        check(new OracleSchemaMetadata("test"), Dialect.ORACLE, "rownum");
-        check(new SqlServerSchemaMetadata("dbo"), Dialect.MSSQL, "fetch");
-        check(new PostgresqlSchemaMetadata("public"), Dialect.POSTGRES, "skip locked");
+        check(new MysqlSchemaMetadata("test"), Dialect.MYSQL, "limit", 3);
+        check(new KingbaseMysqlSchemaMetadata("test"), Dialect.KINGBASE_MYSQL, "limit", 4);
+        check(new OpengaussSchemaMetadata("public"), OpengaussDialect.global, "skip locked", 1);
+        check(new OracleSchemaMetadata("test"), Dialect.ORACLE, "rownum", 3);
+        check(new SqlServerSchemaMetadata("dbo"), Dialect.MSSQL, "fetch", 4);
+        check(new PostgresqlSchemaMetadata("public"), Dialect.POSTGRES, "skip locked", 1);
     }
 
-    private void check(RDBSchemaMetadata schema, Dialect dialect, String paging) {
+    private void check(RDBSchemaMetadata schema, Dialect dialect, String paging, int calls) {
         var db = new RDBDatabaseMetadata(dialect);
-        var executor = new Statements(dialect == Dialect.POSTGRES);
+        var executor = new Statements(calls);
         db.addFeature(executor);
         db.addSchema(schema);
         db.setCurrentSchema(schema);
@@ -133,20 +133,29 @@ public class ConditionalUpdateReturningDialectTest {
             List.of("id"), List.of("displayName"), 2);
         var feature = table.findFeatureNow(ReactiveConditionalUpdateReturning.ID);
         var rows = feature.execute(request).block();
-        assertEquals(List.of(Map.of("displayName", "new")), rows);
         String selection = executor.statements.get(0).getSql().toLowerCase(Locale.ROOT);
         assertTrue(selection, selection.contains(paging));
-        assertEquals(executor.atomic ? 1 : 4, executor.statements.size());
-        if (!executor.atomic) {
-            String update = executor.statements.get(1).getSql().toLowerCase(Locale.ROOT);
-            assertTrue(update, update.contains("display_name") && update.contains("id"));
-            assertArrayEquals(new Object[]{"new", "old", "a"}, executor.statements.get(1).getParameters());
+        assertEquals(calls, executor.statements.size());
+        assertFalse("A full result set must complete normally", executor.cancelled);
+        if (calls == 3) {
+            assertTrue(selection, selection.contains("for update"));
+            assertEquals(List.of(Map.of("displayName", "first"), Map.of("displayName", "second")), rows);
+            assertArrayEquals(new Object[]{"new", "old", "a", "b"}, executor.statements.get(1).getParameters());
+            executor.statements.clear();
+            executor.partial = true;
+            assertThrows(IllegalStateException.class, () -> feature.execute(request).block());
+            assertEquals("Do not read back or retry a partial write", 2, executor.statements.size());
+        } else {
+            assertEquals(List.of(Map.of("displayName", "new")), rows);
+            if (calls == 4) {
+                assertArrayEquals(new Object[]{"new", "old", "a"}, executor.statements.get(1).getParameters());
+            }
         }
         column.setColumn("id");
         assertThrows(IllegalArgumentException.class, () -> feature.execute(request).block());
     }
 
-    private static void column(RDBTableMetadata table, String name, String alias, boolean key) {
+    static void column(RDBTableMetadata table, String name, String alias, boolean key) {
         var column = new RDBColumnMetadata();
         column.setName(name);
         column.setAlias(alias);
@@ -157,13 +166,16 @@ public class ConditionalUpdateReturningDialectTest {
 
     private static final class Statements implements ReactiveSqlExecutor {
         final List<SqlRequest> statements = new ArrayList<>();
-        final boolean atomic;
+        final int calls;
+        boolean cancelled;
+        boolean partial;
 
-        Statements(boolean atomic) { this.atomic = atomic; }
+        Statements(int calls) { this.calls = calls; }
 
         public Mono<Integer> update(Publisher<SqlRequest> requests) {
             return Mono.from(requests).map(request -> {
                 statements.add(request);
+                if (calls == 3 && !partial) return 2;
                 return statements.size() == 2 ? 1 : 0;
             });
         }
@@ -174,8 +186,13 @@ public class ConditionalUpdateReturningDialectTest {
         public <T> Flux<T> select(Publisher<SqlRequest> requests, ResultWrapper<T, ?> wrapper) {
             return Mono.from(requests).flatMapMany(request -> {
                 statements.add(request);
-                if (!atomic && statements.size() == 1) {
-                    return Flux.just((T) Map.of("EZC0", "a"), (T) Map.of("EZC0", "b"));
+                if (calls != 1 && statements.size() == 1) {
+                    return Flux.just((T) Map.of("EZC0", "a"), (T) Map.of("EZC0", "b"))
+                               .doOnCancel(() -> cancelled = true);
+                }
+                if (calls == 3) {
+                    return Flux.just((T) Map.of("ezc0", "second", "ezc1", "b"),
+                                     (T) Map.of("ezc0", "first", "ezc1", "a"));
                 }
                 return Flux.just((T) Map.of("ezc0", "new"));
             });
