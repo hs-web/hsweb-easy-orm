@@ -431,13 +431,40 @@ public class ReactiveExecutionExtensionTest {
     }
 
     @Test
-    public void excludedAliasesStayInSubmittedValuesOnly() {
+    public void updatePreparationAndSqlAreIsolatedPerSubscription() {
+        var calls = new AtomicInteger();
+        var callbacks = new AtomicInteger();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.update_before) return;
+            var editable = event.get(MappingContextKeys.updateColumnInstance).orElseThrow();
+            event.get(MappingContextKeys.reactiveResultHolder).orElseThrow().before(Mono.deferContextual(ctx -> {
+                assertEquals("input", editable.get("name"));
+                editable.put("name", ctx.get("name"));
+                calls.incrementAndGet();
+                return Mono.empty();
+            }));
+        });
+        var update = repository.createUpdate().set("name", "input").setIfNull("createTime", new Date())
+            .where("id", "1").onExecute((source, result) -> result.doOnNext(count -> callbacks.incrementAndGet()))
+            .execute();
+        for (String value : List.of("first", "second")) {
+            assertEquals(Integer.valueOf(1), update.contextWrite(ctx -> ctx.put("name", value)).block());
+            assertEquals(value, repository.findById("1").block().getName());
+        }
+        assertEquals(2, calls.get());
+        assertEquals(2, callbacks.get());
+    }
+
+    @Test
+    public void excludedAliasesKeepTheirPreviousValue() {
         var calls = new AtomicInteger();
         table.addFeature((EventListener) (type, event) -> {
             if (type != MappingEventTypes.update_before) return;
             var submitted = event.get(MappingContextKeys.submittedValues).orElseThrow();
             assertTrue(submitted.containsKey("create_time"));
-            assertFalse(event.get(ContextKey.of(MappingContextKeys.UPDATE_EXPRESSIONS)).isPresent());
+            var rules = event.get(ContextKey.<Map<String, java.util.function.UnaryOperator<Object>>>of(
+                MappingContextKeys.UPDATE_EXPRESSIONS)).orElseThrow();
+            assertNull(rules.get("create_time").apply(null));
             var editable = event.get(MappingContextKeys.updateColumnInstance).orElseThrow();
             assertEquals(Map.of("name", "changed"), editable);
             editable.put("createTime", new Date());

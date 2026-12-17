@@ -5,7 +5,6 @@ import org.hswebframework.ezorm.rdb.mapping.EntityColumnMapping;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveUpdate;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionContext;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionInterceptor;
-import org.hswebframework.ezorm.rdb.mapping.events.MappingContextKeys;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
@@ -35,8 +34,11 @@ public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>
 
     @Override
     public Mono<Integer> execute() {
-        if (!table.getFeature(ReactiveCrudExecutionInterceptor.ID).isPresent()) {
-            return mapper.apply(this, doExecute().reactive().contextWrite(context));
+        if (table.getFeature(ReactiveCrudExecutionInterceptor.ID).isEmpty()) {
+            Mono<Integer> result = hasUpdateListener()
+                ? Mono.defer(() -> executionCopy().doExecute().reactive())
+                : executeNative(null).reactive();
+            return mapper.apply(this, result.contextWrite(context));
         }
         return mapper.apply(this, Mono.defer(() -> {
                 ReactiveCrudExecutionInterceptor interceptor = table.getFeatureNow(ReactiveCrudExecutionInterceptor.ID);
@@ -47,7 +49,7 @@ public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>
                     instance, execution.tempInstance, execution.toQueryParam(), execution,
                     Integer.class, execution::omitColumns,
                     mutation -> executeOnce(continuationSubscribed, () -> execution.doVirtualUpdate(mutation).reactive()));
-                execution.contextKeyValues.add(MappingContextKeys.submittedValues.value(executionContext.getChangedValues()));
+                execution.originalValues = executionContext.getChangedValues();
                 return interceptor.intercept(executionContext,
                     () -> executeOnce(continuationSubscribed, () -> execution.doExecute().reactive()));
             }))
@@ -79,19 +81,13 @@ public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>
 
     private DefaultReactiveUpdate<E> executionCopy() {
         DefaultReactiveUpdate<E> copy = new DefaultReactiveUpdate<>(table, operator.copy(), mapping, context);
-        copy.terms = toQueryParam().clone().getTerms();
+        for (var term : terms) copy.terms.add(term.clone());
         copy.includes.addAll(includes);
         copy.excludes.addAll(excludes);
         copy.tempInstance.putAll(tempInstance);
         copy.hasExpressions = hasExpressions;
         copy.instance = instance;
-        for (ContextKeyValue<?> value : contextKeyValues) {
-            String key = value.getKey();
-            if (!key.equals(org.hswebframework.ezorm.rdb.events.ContextKeys.source.getKey())
-                && !key.equals(MappingContextKeys.update.getKey())) {
-                copy.contextKeyValues.add(value);
-            }
-        }
+        copy.contextKeyValues = contextKeyValues;
         return copy;
     }
 

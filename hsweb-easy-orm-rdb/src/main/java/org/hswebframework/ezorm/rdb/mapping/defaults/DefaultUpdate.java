@@ -6,6 +6,7 @@ import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.core.param.UpdateParam;
 import org.hswebframework.ezorm.rdb.events.ContextKeyValue;
+import org.hswebframework.ezorm.rdb.events.EventListener;
 import org.hswebframework.ezorm.rdb.executor.NullValue;
 import org.hswebframework.ezorm.rdb.mapping.DSLUpdate;
 import org.hswebframework.ezorm.rdb.mapping.EntityColumnMapping;
@@ -22,8 +23,10 @@ import org.hswebframework.ezorm.rdb.utils.PropertyUtils;
 
 import java.sql.JDBCType;
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import static org.hswebframework.ezorm.rdb.events.ContextKeys.source;
 import static org.hswebframework.ezorm.rdb.events.ContextKeys.tableMetadata;
@@ -43,10 +46,12 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
 
     protected EntityColumnMapping mapping;
 
+    // 仅保存仓储提供的固定映射信息。事件源、操作器和赋值在本次执行时绑定。
     protected Set<ContextKeyValue<?>> contextKeyValues = new HashSet<>();
 
     protected Map<String, Object> tempInstance = new HashMap<>();
     protected boolean hasExpressions;
+    protected Map<String, Object> originalValues;
     protected E instance;
 
     public DefaultUpdate(RDBTableMetadata table,
@@ -56,10 +61,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
         this.table = table;
         this.operator = operator;
         this.mapping = mapping;
-        contextKeyValues.add(source(this));
-        contextKeyValues.add(update(operator));
-        contextKeyValues.add(tableMetadata(table));
-        contextKeyValues.addAll(Arrays.asList(keyValues));
+        Collections.addAll(contextKeyValues, keyValues);
     }
 
     public QueryParam toQueryParam() {
@@ -82,9 +84,20 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
         return param;
     }
 
+    protected boolean hasUpdateListener() {
+        return table.findFeature(EventListener.ID).isPresent();
+    }
+
     protected UpdateResultOperator doExecute() {
-        return executeWithEvents(editable -> {
-            if (instance != null) applyColumns(instance, editable, true);
+        return hasUpdateListener() ? executeWithEvents(this::executeNative) : executeNative(null);
+    }
+
+    // set 已将赋值写入操作器。只有事件提供了可编辑字段时才需要回填。
+    protected UpdateResultOperator executeNative(Map<String, Object> editable) {
+        if (instance != null) {
+            applyColumns(instance, true, editable == null ? operator::set : editable::put);
+        }
+        if (editable != null) {
             editable.forEach((key, value) -> {
                 String column = columnName(key);
                 if (value != null && !excludes.contains(column)
@@ -92,49 +105,50 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
                     operator.set(column, value);
                 }
             });
-            // prepare 中也允许通过 DSL 排除列。
-            for (String excluded : excludes) {
-                if (tempInstance.containsKey(excluded)) operator.set(excluded, null);
-            }
-            return operator.where(dsl -> terms.forEach(dsl::accept)).execute();
-        });
+        }
+        for (String excluded : excludes) {
+            if (tempInstance.containsKey(excluded)) operator.set(excluded, null);
+        }
+        return operator.where(dsl -> terms.forEach(dsl::accept)).execute();
     }
 
     /** Use the same lifecycle and event context for native and alternative update mutations. */
     protected UpdateResultOperator doExecute(Supplier<UpdateResultOperator> mutation) {
-        return executeWithEvents(ignored -> mutation.get());
+        return hasUpdateListener() ? executeWithEvents(ignored -> mutation.get()) : mutation.get();
     }
 
     private UpdateResultOperator executeWithEvents(Function<Map<String, Object>, UpdateResultOperator> mutation) {
-        // 保留原始提交值。仅当可编辑值与提交值不同时，才为事件拆分有效赋值。
+        var keys = new ArrayList<ContextKeyValue<?>>(contextKeyValues.size() + 7);
+        for (var key : contextKeyValues) keys.add(key);
+        keys.add(source(this));
+        keys.add(update(operator));
+        keys.add(tableMetadata(table));
+        if (instance != null) keys.add(MappingContextKeys.instance(instance));
+        if (originalValues != null) keys.add(submittedValues.value(originalValues));
+
         Map<String, Object> editable;
-        Collection<ContextKeyValue<?>> keys = contextKeyValues;
         if (!hasExpressions && excludes.isEmpty()) {
             editable = tempInstance;
         } else {
-            keys = new ArrayList<>(contextKeyValues);
+            Map<String, UnaryOperator<Object>> rules = new LinkedHashMap<>();
             editable = new LinkedHashMap<>();
-            Map<String, UpdateAssignments.Expression> expressions = new LinkedHashMap<>();
             for (var entry : tempInstance.entrySet()) {
                 if (excludes.contains(entry.getKey())) continue;
                 if (entry.getValue() instanceof UpdateAssignments.Expression expression) {
-                    expressions.put(entry.getKey(), expression);
+                    rules.put(entry.getKey(), expression);
                 } else {
                     editable.put(entry.getKey(), entry.getValue());
                 }
             }
-            if (!expressions.isEmpty()) {
-                keys.add(ContextKeyValue.of(UPDATE_EXPRESSIONS, Collections.unmodifiableMap(expressions)));
+            for (String column : excludes) rules.put(column, UnaryOperator.identity());
+            if (!rules.isEmpty()) {
+                keys.add(ContextKeyValue.of(UPDATE_EXPRESSIONS, Collections.unmodifiableMap(rules)));
             }
-            // 虚拟列拦截器已保留省略前的提交快照。
-            if (keys.stream().noneMatch(key -> submittedValues.getKey().equals(key.getKey()))) {
-                keys.add(submittedValues.value(Collections.unmodifiableMap(tempInstance)));
-            }
+            if (originalValues == null) keys.add(submittedValues.value(Collections.unmodifiableMap(tempInstance)));
         }
-        var context = keys.toArray(new ContextKeyValue<?>[keys.size() + 1]);
-        context[keys.size()] = updateColumnInstance(editable);
+        keys.add(updateColumnInstance(editable));
         return EventResultOperator.create(() -> mutation.apply(editable), UpdateResultOperator.class, table,
-            MappingEventTypes.update_before, MappingEventTypes.update_after, context);
+            MappingEventTypes.update_before, MappingEventTypes.update_after, keys.toArray(new ContextKeyValue<?>[0]));
     }
 
     private String columnName(String property) {
@@ -144,15 +158,12 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
             .orElse(property);
     }
 
-    private void applyColumns(E instance, Map<String, Object> target, boolean refresh) {
+    private void applyColumns(E instance, boolean refresh, BiConsumer<String, Object> setter) {
         mapping.getColumnPropertyMapping().forEach((column, property) -> {
             if (!includes.isEmpty() && !includes.contains(column) && !includes.contains(property)) return;
             if (excludes.contains(column)) return;
             if (refresh && tempInstance.get(column) instanceof UpdateAssignments.Expression) return;
-            PropertyUtils.getProperty(instance, property, mapping).ifPresent(value -> {
-                if (refresh) target.put(column, value);
-                else set(column, value);
-            });
+            PropertyUtils.getProperty(instance, property, mapping).ifPresent(value -> setter.accept(column, value));
         });
     }
 
@@ -188,8 +199,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
 
     @Override
     public ME set(E entity) {
-        contextKeyValues.add(MappingContextKeys.instance(entity));
-        applyColumns(entity, tempInstance, false);
+        applyColumns(entity, false, this::set);
         this.instance = entity;
         return (ME) this;
     }

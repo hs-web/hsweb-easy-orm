@@ -21,7 +21,9 @@
 
 同步、响应式仓储的 `createUpdate()` 和底层 `UpdateOperator` 共用 `setIfNull`、`increment`。例如 `update.setIfNull(Task::getStartedAt, now).increment(Task::getAttempt, 1)` 仅在数据库列为 NULL 时初始化起点，每次都增加计数。也可按属性名或真实列名赋值。条件批量更新可以用 `BuildParameterUpdateOperator` 描述相同操作，再传入 `getParameter()`。表达式在生成 SQL 时按表元数据解析列、编码并绑定参数，沿用普通更新的列去重规则。
 
-`excludes` 同时接受实体属性名和物理列名。可编辑的 `updateColumnInstance` 仅包含本次有效的普通赋值，排除的列和原子列均不会由事件回写。原始提交快照仍保留显式提交的值。事件上下文的可选键 `MappingContextKeys.UPDATE_EXPRESSIONS` 提供从物理列名到 `UnaryOperator<Object>` 的只读映射。旧监听器可继续回填普通字段，若需要原子列的预期值，须读取该映射。
+`excludes` 同时接受实体属性名和物理列名。可编辑的 `updateColumnInstance` 仅包含本次有效的普通赋值，排除的列和原子列均不会由事件回写。原始提交快照仍保留显式提交的值。事件上下文的可选键 `MappingContextKeys.UPDATE_EXPRESSIONS` 提供从物理列名到 `UnaryOperator<Object>` 的只读映射。排除列返回原值，原子列按旧值计算预期值。旧监听器可以继续回填普通字段。
+
+启用映射事件或 CRUD 执行拦截器时，响应式更新按订阅隔离赋值、条件和事件上下文。自定义更新操作器应实现 `UpdateOperator.copy()`，提供独立的构建器。无监听器和拦截器时直接使用已构造的赋值。
 
 `UpdateAssignments.Expression.apply(current)` 可按每行旧值推算更新事件中的预期值。仅当列为空时 `IfNull` 使用新值，`Increment` 对数值按十进制相加，空值仍为空。事件处理器应保留提交的表达式，不能用预期值替换 SQL 中的原子更新。并发修改、数据库转换或触发器可能影响实际结果。
 
