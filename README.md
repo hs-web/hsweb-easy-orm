@@ -25,7 +25,16 @@
 
 业务已按同一资源串行写入时，可用 `ReactiveRepository.requiresLockingRead()` 判断当前事务是否需要锁定读取。检查本身不加锁，也不启动事务。执行器从同一事务连接读取隔离级别并转换为 `TransactionIsolation`。JDBC 明确不支持事务时返回 `NONE`，未识别的厂商级别返回 `UNKNOWN`。
 
-`LockingRead` 分别判断当前读和锁定聚合能力。通过 `addFeature` 注册，按表、Schema、数据库的顺序查找。未注册时仅允许读已提交下的普通读取，不支持锁定聚合。无法保证可见性时明确报错。标准 `MysqlSchemaMetadata` 注册 `MysqlLockingRead`，InnoDB 在可重复读、可串行化下须用锁定读。使用通用 Schema 时，仅选择 MySQL 方言不会启用该能力，确认事务语义后可显式注册 `new MysqlLockingRead()`。
+`LockingRead` 分别判断当前读和锁定聚合能力。通过 `addFeature` 注册，按表、Schema、数据库的顺序查找。未注册时仅允许读已提交下的普通读取，不支持锁定聚合。无法保证可见性时明确报错。
+
+| 内置 Schema | 登记锁内可直接读取 | 需要显式锁定读 | 锁定聚合 |
+| --- | --- | --- | --- |
+| MySQL InnoDB | 读已提交 | 可重复读、可串行化 | 支持 |
+| PostgreSQL、openGauss 行存 | 读已提交、等效于读已提交的读未提交 | 无 | 不支持 |
+| SQL Server 常规磁盘表 | 读已提交、可重复读、可串行化 | 无 | 支持 `UPDLOCK` |
+| 其他或未注册 | 读已提交 | 无 | 不支持 |
+
+表中未列出的隔离级别无法保证锁后可见性，调用 `requiresLockingRead()` 时会明确报错。使用通用 Schema 时，仅选择方言不会启用对应的读取能力。确认存储引擎支持后可显式注册，例如 `schema.addFeature(new MysqlLockingRead())`。
 
 对已存在的行用 `forUpdate().fetchOne()`，对聚合用 `countForUpdate()`。锁定计数会锁定扫描范围，应有合适索引，尤其要避免先锁定空区间再并发插入。普通 `count()` 和 `countLong()` 行为不变。
 
