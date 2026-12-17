@@ -1,6 +1,7 @@
 package org.hswebframework.ezorm.rdb.metadata.dialect;
 
 import org.hswebframework.ezorm.core.meta.Feature;
+import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.metadata.DataType;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBFeatureType;
@@ -33,7 +34,15 @@ import java.util.List;
  */
 public interface Dialect extends Feature {
 
-    /** 是否可对聚合查询执行锁定读并读取最新已提交数据。 */
+    /** 串行写入后读取前一写入者的提交。无法保证当前读时拒绝复用旧快照。 */
+    default boolean requiresLockingRead(TransactionIsolation isolation) {
+        if (isolation == TransactionIsolation.READ_COMMITTED) {
+            return false;
+        }
+        throw new UnsupportedOperationException("Cannot guarantee current reads at " + isolation);
+    }
+
+    /** 是否支持对聚合查询加锁。 */
     default boolean supportsLockingAggregate() {
         return false;
     }

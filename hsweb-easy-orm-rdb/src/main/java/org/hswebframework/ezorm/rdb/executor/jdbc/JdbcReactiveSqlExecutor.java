@@ -1,6 +1,7 @@
 package org.hswebframework.ezorm.rdb.executor.jdbc;
 
 import lombok.extern.slf4j.Slf4j;
+import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrapper;
@@ -42,13 +43,14 @@ public abstract class JdbcReactiveSqlExecutor extends JdbcSqlExecutor implements
     }
 
     @Override
-    public Mono<String> transactionIsolation() {
+    public Mono<TransactionIsolation> transactionIsolation() {
         return doInConnection(connection -> Mono.fromCallable(() -> switch (connection.getTransactionIsolation()) {
-            case Connection.TRANSACTION_READ_COMMITTED -> "READ COMMITTED";
-            case Connection.TRANSACTION_REPEATABLE_READ -> "REPEATABLE READ";
-            case Connection.TRANSACTION_SERIALIZABLE -> "SERIALIZABLE";
-            case Connection.TRANSACTION_READ_UNCOMMITTED -> "READ UNCOMMITTED";
-            default -> null;
+            case Connection.TRANSACTION_READ_COMMITTED -> TransactionIsolation.READ_COMMITTED;
+            case Connection.TRANSACTION_REPEATABLE_READ -> TransactionIsolation.REPEATABLE_READ;
+            case Connection.TRANSACTION_SERIALIZABLE -> TransactionIsolation.SERIALIZABLE;
+            case Connection.TRANSACTION_READ_UNCOMMITTED -> TransactionIsolation.READ_UNCOMMITTED;
+            case Connection.TRANSACTION_NONE -> TransactionIsolation.NONE;
+            default -> TransactionIsolation.UNKNOWN;
         })).as(this::wrapOperator).singleOrEmpty();
     }
 

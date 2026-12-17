@@ -10,7 +10,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-public abstract class UpdateOperator {
+public abstract class UpdateOperator implements UpdateAssignments<UpdateOperator> {
 
     @SafeVarargs
     public final <T> UpdateOperator set(MethodReferenceColumn<T>... columnValues) {
@@ -39,6 +39,7 @@ public abstract class UpdateOperator {
         return this;
     }
 
+    @Override
     public abstract UpdateOperator set(String column, Object value);
     public abstract UpdateOperator set(UpdateColumn column);
 

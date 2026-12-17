@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
+import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.TestSyncSqlExecutor;
 import org.hswebframework.ezorm.rdb.TestJdbcReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
@@ -37,9 +38,22 @@ public class DefaultReactiveRepositoryTest {
         try (var connection = provider.getConnection()) {
             var isolation = new TestJdbcReactiveSqlExecutor(provider).transactionIsolation();
             connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
-            StepVerifier.create(isolation).expectNext("READ COMMITTED").verifyComplete();
+            StepVerifier.create(isolation).expectNext(TransactionIsolation.READ_COMMITTED).verifyComplete();
             connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
-            StepVerifier.create(isolation).expectNext("REPEATABLE READ").verifyComplete();
+            StepVerifier.create(isolation).expectNext(TransactionIsolation.REPEATABLE_READ).verifyComplete();
+        }
+    }
+
+    @Test
+    public void currentReadDependsOnIsolationAndDialect() {
+        Assert.assertFalse(Dialect.MYSQL.requiresLockingRead(TransactionIsolation.READ_COMMITTED));
+        Assert.assertTrue(Dialect.MYSQL.requiresLockingRead(TransactionIsolation.REPEATABLE_READ));
+        Assert.assertTrue(Dialect.MYSQL.requiresLockingRead(TransactionIsolation.SERIALIZABLE));
+        Assert.assertThrows(UnsupportedOperationException.class,
+                            () -> Dialect.POSTGRES.requiresLockingRead(TransactionIsolation.REPEATABLE_READ));
+        for (var level : List.of(TransactionIsolation.READ_UNCOMMITTED,
+                                 TransactionIsolation.NONE, TransactionIsolation.UNKNOWN)) {
+            Assert.assertThrows(UnsupportedOperationException.class, () -> Dialect.MYSQL.requiresLockingRead(level));
         }
     }
 
@@ -130,6 +144,31 @@ public class DefaultReactiveRepositoryTest {
         Assert.assertEquals(Integer.valueOf(100), reactiveRepository.insertBatch(Mono.just(list)).block());
     }
 
+
+    @Test
+    public void conditionalAssignmentSurvivesReactiveExecutionAndExclusions() {
+        var entity = new TestEntity();
+        entity.setId("reactive-assignments");
+        entity.setState((byte) 1);
+        var update = reactiveRepository.createUpdate()
+                                       .setIfNull(TestEntity::getName, "first")
+                                       .increment(TestEntity::getState, 1)
+                                       .where(entity::getId);
+        StepVerifier.create(reactiveRepository.insert(Mono.just(entity))
+                          .then(update.execute())
+                          .then(reactiveRepository.createUpdate()
+                                .setIfNull("name", "later")
+                                .increment("state", 10)
+                                .excludes(TestEntity::getState)
+                                .where(entity::getId)
+                                .execute())
+                          .then(reactiveRepository.findById(Mono.just(entity.getId()))))
+                    .assertNext(row -> {
+                        Assert.assertEquals("first", row.getName());
+                        Assert.assertEquals(Byte.valueOf((byte) 2), row.getState());
+                    })
+                    .verifyComplete();
+    }
 
     @Test
     public void testCrudReactive() {

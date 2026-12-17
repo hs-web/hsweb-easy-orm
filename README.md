@@ -17,9 +17,13 @@
 
 调用方须让所有语句使用同一事务连接，异常时回滚。批量更新需要驱动返回匹配行数。更新数或回读标识与锁定记录不符时，整次操作失败，调用方须回滚所有批次，不自动重发。
 
+## 列更新表达式
+
+同步、响应式仓储的 `createUpdate()` 和底层 `UpdateOperator` 共用 `setIfNull`、`increment`。例如 `update.setIfNull(Task::getStartedAt, now).increment(Task::getAttempt, 1)` 仅在数据库列为 NULL 时初始化起点，每次都增加计数。也可按属性名或真实列名赋值。条件批量更新可以用 `BuildParameterUpdateOperator` 描述相同操作，再传入 `getParameter()`。表达式在生成 SQL 时按表元数据解析列、编码并绑定参数，沿用普通更新的列去重规则。
+
 ## 事务中的写前读取
 
-`ReactiveRepository.getTableMetadata()` 延迟获取实际映射表，无需解包代理。业务已按同一资源串行写入时，可用 `requiresLockingRead()` 判断当前事务是否需要锁定读取。执行器从同一事务连接读取隔离级别。此检查本身不加锁，也不负责启动事务。读已提交可执行普通查询；支持锁定聚合的快照事务须用锁定读，无法保证可见性时明确报错。对已存在的行用 `forUpdate().fetchOne()`，对聚合使用 `countForUpdate()`。锁定计数会锁定扫描范围，应有合适索引，尤其要避免先锁定空区间再并发插入。普通 `count()` 和 `countLong()` 行为不变。
+`ReactiveRepository.getTableMetadata()` 延迟获取实际映射表，无需解包代理。业务已按同一资源串行写入时，可用 `requiresLockingRead()` 判断当前事务是否需要锁定读取。执行器从同一事务连接读取隔离级别并转换为 `TransactionIsolation`。JDBC 的无事务状态与无法识别的厂商级别分别表示为 `NONE` 和 `UNKNOWN`。方言独立判断快照可见性与锁定聚合支持。此检查本身不加锁，也不负责启动事务。读已提交可执行普通查询。MySQL InnoDB 在可重复读、可串行化下须用锁定读，无法保证可见性时明确报错。对已存在的行用 `forUpdate().fetchOne()`，对聚合使用 `countForUpdate()`。锁定计数会锁定扫描范围，应有合适索引，尤其要避免先锁定空区间再并发插入。普通 `count()` 和 `countLong()` 行为不变。
 
 ## 表绑定
 

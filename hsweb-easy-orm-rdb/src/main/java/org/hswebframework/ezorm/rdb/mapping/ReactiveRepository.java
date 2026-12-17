@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.mapping;
 
+import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.mapping.defaults.SaveResult;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
@@ -32,17 +33,8 @@ public interface ReactiveRepository<T, K> {
     default Mono<Boolean> requiresLockingRead() {
         RDBTableMetadata table = getTableMetadata();
         return table.findFeatureNow(ReactiveSqlExecutor.ID).transactionIsolation()
-            .switchIfEmpty(Mono.error(() -> new IllegalStateException("Transaction isolation unavailable")))
-            .map(level -> {
-                if ("READ COMMITTED".equalsIgnoreCase(level)) {
-                    return false;
-                }
-                if (table.getDialect().supportsLockingAggregate()
-                    && ("REPEATABLE READ".equalsIgnoreCase(level) || "SERIALIZABLE".equalsIgnoreCase(level))) {
-                    return true;
-                }
-                throw new UnsupportedOperationException("Cannot guarantee current reads at " + level);
-            });
+            .defaultIfEmpty(TransactionIsolation.UNKNOWN)
+            .map(table.getDialect()::requiresLockingRead);
     }
 
     /**

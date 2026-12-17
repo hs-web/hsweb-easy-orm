@@ -2,6 +2,7 @@ package org.hswebframework.ezorm.rdb.executor.reactive;
 
 import org.hswebframework.ezorm.core.FeatureId;
 import org.hswebframework.ezorm.core.meta.Feature;
+import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.executor.SqlRequests;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrapper;
@@ -21,9 +22,9 @@ import java.util.Map;
  */
 public interface ReactiveSqlExecutor extends Feature {
 
-    /** 当前事务连接的隔离级别（SQL 标准名称）。不能确定时不返回猜测值。 */
-    default Mono<String> transactionIsolation() {
-        return Mono.empty();
+    /** 读取当前事务连接的隔离级别，无法确定时返回 UNKNOWN。 */
+    default Mono<TransactionIsolation> transactionIsolation() {
+        return Mono.just(TransactionIsolation.UNKNOWN);
     }
 
     String ID_VALUE = "reactiveSqlExecutor";

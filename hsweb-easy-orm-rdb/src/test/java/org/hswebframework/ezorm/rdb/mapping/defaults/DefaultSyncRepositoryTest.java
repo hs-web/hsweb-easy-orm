@@ -84,6 +84,30 @@ public class DefaultSyncRepositoryTest {
     }
 
     @Test
+    public void conditionalAssignmentAndIncrementUseTheMappedColumn() {
+        var entity = new TestEntity();
+        entity.setId("sync-assignments");
+        entity.setState((byte) 1);
+        repository.save(entity);
+
+        var first = new Date(1700000000000L);
+        repository.createUpdate()
+                  .setIfNull(TestEntity::getCreateTime, first)
+                  .increment(TestEntity::getState, 2)
+                  .where(entity::getId)
+                  .execute();
+        repository.createUpdate()
+                  .setIfNull("create_time", new Date(1800000000000L))
+                  .increment("state", -1)
+                  .where(entity::getId)
+                  .execute();
+
+        var updated = repository.findById(entity.getId()).orElseThrow();
+        Assert.assertEquals(first, updated.getCreateTime());
+        Assert.assertEquals(Byte.valueOf((byte) 2), updated.getState());
+    }
+
+    @Test
     public void testCrud() {
         TestEntity entity = new TestEntity();
         entity.setId("test");
