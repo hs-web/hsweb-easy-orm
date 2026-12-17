@@ -21,6 +21,8 @@
 
 同步、响应式仓储的 `createUpdate()` 和底层 `UpdateOperator` 共用 `setIfNull`、`increment`。例如 `update.setIfNull(Task::getStartedAt, now).increment(Task::getAttempt, 1)` 仅在数据库列为 NULL 时初始化起点，每次都增加计数。也可按属性名或真实列名赋值。条件批量更新可以用 `BuildParameterUpdateOperator` 描述相同操作，再传入 `getParameter()`。表达式在生成 SQL 时按表元数据解析列、编码并绑定参数，沿用普通更新的列去重规则。
 
+逐列更新按有效赋值的声明顺序生成 SET 子句。重复指定同一列时以最后一次显式赋值为准。响应式订阅复制及事件回填保留该顺序，监听器修改已有字段时只改变值，新增字段追加在原有赋值之后。跨列引用的求值顺序由数据库决定。
+
 `excludes` 同时接受实体属性名和物理列名。可编辑的 `updateColumnInstance` 仅包含本次有效的普通赋值，排除的列和原子列均不会由事件回写。原始提交快照仍保留显式提交的值。事件上下文的可选键 `MappingContextKeys.UPDATE_EXPRESSIONS` 提供从物理列名到 `UnaryOperator<Object>` 的只读映射。排除列返回原值，原子列按旧值计算预期值。旧监听器可以继续回填普通字段。
 
 仓储创建的响应式更新在启用映射事件或 CRUD 执行拦截器时，按订阅隔离赋值、条件和事件上下文。直接构造 `DefaultReactiveUpdate` 时，普通更新沿用传入的操作器和 `doExecute()` 扩展点。仅执行拦截器需要该操作器支持 `copy()`。事件通过属性名或列名回填同一字段时只保留一项，已编辑字段优先于实体原值。先 `set(entity)` 再对同一列赋值时，后续的普通值、`setNull` 和表达式都优先于实体回填。未覆盖列仍可由监听器直接修改实体。

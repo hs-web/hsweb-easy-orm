@@ -465,6 +465,33 @@ public class ReactiveExecutionExtensionTest {
     }
 
     @Test
+    public void subscriptionAndPreparationPreserveExplicitAssignmentOrder() {
+        var sql = new ArrayList<String>();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type == MappingEventTypes.update_before) {
+                event.get(MappingContextKeys.updateColumnInstance).orElseThrow().put("name", "prepared");
+                var operator = event.get(MappingContextKeys.update).orElseThrow();
+                event.get(MappingContextKeys.reactiveResultHolder).orElseThrow()
+                    .invoke(Mono.fromRunnable(() -> sql.add(operator.getSql().getSql().toLowerCase())));
+            }
+        });
+        var update = repository.createUpdate()
+            .set("state", (byte) 1)
+            .set("createTime", NativeSql.of("case when name = 'one' then null else create_time end"))
+            .set("name", "input")
+            .setIfNull("state", (byte) 2)
+            .where("id", "1").execute();
+        assertEquals(Integer.valueOf(1), update.block());
+        assertEquals(Integer.valueOf(1), update.block());
+        assertEquals(2, sql.size());
+        assertEquals(sql.get(0), sql.get(1));
+        String statement = sql.get(0);
+        assertTrue(statement, statement.indexOf("create_time") < statement.indexOf("name"));
+        assertTrue(statement, statement.lastIndexOf("name") < statement.indexOf("state"));
+        assertEquals("prepared", repository.findById("1").block().getName());
+    }
+
+    @Test
     public void laterAssignmentsOverrideEntityRefreshAcrossSubscriptions() {
         table.addFeature((EventListener) (type, event) -> {});
         var patch = entity(null, "input");

@@ -19,6 +19,7 @@ import org.hswebframework.ezorm.rdb.mapping.wrapper.EntityResultWrapper;
 import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.delete.DeleteResultOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
@@ -102,6 +103,31 @@ public class SyncCrudEventContextIntegrationTest {
         if (connection != null) {
             connection.close();
         }
+    }
+
+    @Test
+    public void preparedColumnsKeepTheirPositionAmongAtomicAssignments() {
+        var sql = new ArrayList<String>();
+        listen((type, context) -> {
+            if (type == MappingEventTypes.update_before) {
+                var values = context.get(MappingContextKeys.updateColumnInstance).orElseThrow();
+                values.put("createTime", new java.util.Date(2000));
+                values.put("state", (byte) 99);
+            } else {
+                sql.add(context.get(MappingContextKeys.update).orElseThrow().getSql().getSql().toLowerCase());
+            }
+        });
+        assertEquals(1, repository.createUpdate()
+            .set("name", NativeSql.of("coalesce(name, 'fallback')"))
+            .setIfNull("state", (byte) 2)
+            .where("id", "target").execute());
+        assertEquals(1, sql.size());
+        String update = sql.get(0);
+        assertTrue(update, update.indexOf("name") < update.indexOf("state"));
+        assertTrue(update, update.indexOf("state") < update.indexOf("create_time"));
+        var row = repository.findById("target").orElseThrow();
+        assertEquals(Byte.valueOf((byte) 2), row.getState());
+        assertEquals(2000L, row.getCreateTime().getTime());
     }
 
     @Test

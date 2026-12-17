@@ -50,7 +50,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     // 仅保存仓储提供的固定映射信息。事件源、操作器和赋值在本次执行时绑定。
     protected Set<ContextKeyValue<?>> contextKeyValues = new HashSet<>();
 
-    protected Map<String, Object> tempInstance = new HashMap<>();
+    protected Map<String, Object> tempInstance = new LinkedHashMap<>();
     protected boolean hasExpressions;
     protected Map<String, Object> originalValues;
     protected E instance;
@@ -95,23 +95,31 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
         return hasUpdateListener() ? executeWithEvents(this::executeNative) : executeNative(null);
     }
 
-    // set 已将赋值写入操作器。只有事件提供了可编辑字段时才需要回填。
     protected UpdateResultOperator executeNative(Map<String, Object> editable) {
+        Map<String, Object> values = editable == null ? tempInstance : editable;
         if (instance != null) {
-            // 保留监听器直接对实体的修改，但不能让实体旧值覆盖已经准备好的字段。
-            applyColumns(instance, true, editable == null ? operator::set : (column, value) -> {
-                if (Objects.equals(editable.get(column), tempInstance.get(column))) {
-                    editable.put(column, value);
+            // 实体刷新和事件回填都只替换值，不改变已声明列的位置。
+            applyColumns(instance, true, (column, value) -> {
+                if (values == tempInstance || Objects.equals(values.get(column), tempInstance.get(column))) {
+                    values.put(column, value);
                 }
             });
         }
-        if (editable != null) {
-            editable.forEach((key, value) -> {
-                if (value != null && !excludes.contains(key)
-                    && !(tempInstance.get(key) instanceof UpdateAssignments.Expression)) {
-                    operator.set(key, value);
-                }
+        if (editable != null || instance != null) {
+            // 操作器重复 set 会把该列移到末尾。按原顺序一起绑定普通列与只读表达式。
+            tempInstance.forEach((column, value) -> {
+                if (excludes.contains(column) || value == null) return;
+                Object prepared = values == tempInstance || value instanceof UpdateAssignments.Expression
+                    ? value : values.get(column);
+                operator.set(column, prepared == null ? value : prepared);
             });
+            if (values != tempInstance) {
+                values.forEach((column, value) -> {
+                    if (value != null && !tempInstance.containsKey(column) && !excludes.contains(column)) {
+                        operator.set(column, value);
+                    }
+                });
+            }
         }
         for (String excluded : excludes) {
             if (tempInstance.containsKey(excluded)) operator.set(excluded, null);
@@ -224,6 +232,8 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
                 explicitColumns.add(column);
             }
             operator.set(column, value);
+            // 对齐 UpdateOperator 的最后一次显式赋值顺序。
+            tempInstance.remove(column);
             tempInstance.put(column, value);
             hasExpressions |= value instanceof UpdateAssignments.Expression;
         }
