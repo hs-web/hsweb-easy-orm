@@ -28,7 +28,10 @@ import org.hswebframework.ezorm.rdb.operator.dml.query.NativeSelectColumn;
 import org.hswebframework.ezorm.rdb.operator.dml.query.Selects;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.hswebframework.ezorm.rdb.operator.dml.update.BuildParameterUpdateOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ExecutableUpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
 import org.hswebframework.ezorm.rdb.supports.h2.H2R2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
 import org.junit.After;
@@ -428,6 +431,55 @@ public class ReactiveExecutionExtensionTest {
         });
         StepVerifier.create(repository.createQuery().fetch(), 1).expectNextCount(1).thenCancel().verify();
         assertTrue(cancelled.get());
+    }
+
+    @Test
+    public void suppliedOperatorAndExecutionHookKeepTheirScopeWithOrWithoutListeners() {
+        for (boolean listen : List.of(false, true)) {
+            if (listen) table.addFeature((EventListener) (type, event) -> {});
+            var operator = new BuildParameterUpdateOperator() {
+                @Override
+                public UpdateOperator copy() {
+                    throw new AssertionError("a mapping listener must not require a copyable operator");
+                }
+
+                @Override
+                public UpdateResultOperator execute() {
+                    return copyTo(ExecutableUpdateOperator.of(table)).execute();
+                }
+            };
+            var calls = new AtomicInteger();
+            var update = new DefaultReactiveUpdate<TestEntity>(table, operator, repository.mapping, ctx -> ctx) {
+                @Override
+                protected UpdateResultOperator doExecute() {
+                    calls.incrementAndGet();
+                    and("name", "eq", "two");
+                    return super.doExecute();
+                }
+            };
+            assertEquals(Integer.valueOf(0), update.set("name", "denied").where("id", "1").execute().block());
+            assertEquals(1, calls.get());
+            assertEquals("one", repository.findById("1").block().getName());
+        }
+    }
+
+    @Test
+    public void preparedFieldsUseOneColumnAndRetainIndependentEntityChanges() {
+        var submitted = entity(null, "input");
+        submitted.setCreateTime(new Date(1000));
+        var prepared = new Date(2000);
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.update_before) return;
+            var columns = event.get(MappingContextKeys.updateColumnInstance).orElseThrow();
+            columns.put("createTime", prepared);
+            assertEquals(prepared, columns.get("create_time"));
+            assertFalse(columns.containsKey("createTime"));
+            submitted.setName("from-entity");
+        });
+        assertEquals(Integer.valueOf(1), repository.createUpdate().set(submitted).where("id", "1").execute().block());
+        TestEntity stored = repository.findById("1").block();
+        assertEquals("from-entity", stored.getName());
+        assertEquals(prepared.getTime(), stored.getCreateTime().getTime());
     }
 
     @Test

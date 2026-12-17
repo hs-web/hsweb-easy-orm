@@ -6,6 +6,7 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveUpdate;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionContext;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionInterceptor;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
+import org.hswebframework.ezorm.rdb.operator.DMLOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
 import reactor.core.publisher.Mono;
@@ -19,6 +20,16 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>> implements ReactiveUpdate<E> {
 
     private final Function<Context, Context> context;
+    private DMLOperator dml;
+
+    DefaultReactiveUpdate(RDBTableMetadata table,
+                          DMLOperator dml,
+                          EntityColumnMapping mapping,
+                          Function<Context, Context> context,
+                          ContextKeyValue<?>... keyValues) {
+        this(table, dml.update(table), mapping, context, keyValues);
+        this.dml = dml;
+    }
 
     public DefaultReactiveUpdate(RDBTableMetadata table,
                                  UpdateOperator operator,
@@ -35,9 +46,10 @@ public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>
     @Override
     public Mono<Integer> execute() {
         if (table.getFeature(ReactiveCrudExecutionInterceptor.ID).isEmpty()) {
-            Mono<Integer> result = hasUpdateListener()
+            // 仓储能为每次订阅创建操作器。直接构造的更新保留调用方的操作器和执行扩展点。
+            Mono<Integer> result = dml != null && hasUpdateListener()
                 ? Mono.defer(() -> executionCopy().doExecute().reactive())
-                : executeNative(null).reactive();
+                : doExecute().reactive();
             return mapper.apply(this, result.contextWrite(context));
         }
         return mapper.apply(this, Mono.defer(() -> {
@@ -80,7 +92,8 @@ public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>
     }
 
     private DefaultReactiveUpdate<E> executionCopy() {
-        DefaultReactiveUpdate<E> copy = new DefaultReactiveUpdate<>(table, operator.copy(), mapping, context);
+        UpdateOperator target = dml == null ? operator.copy() : dml.update(table).set(tempInstance);
+        DefaultReactiveUpdate<E> copy = new DefaultReactiveUpdate<>(table, target, mapping, context);
         for (var term : terms) copy.terms.add(term.clone());
         copy.includes.addAll(includes);
         copy.excludes.addAll(excludes);

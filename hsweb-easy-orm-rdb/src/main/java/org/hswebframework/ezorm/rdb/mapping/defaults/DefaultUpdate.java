@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
+import org.apache.commons.collections4.map.TransformedMap;
 import org.hswebframework.ezorm.core.*;
 import org.hswebframework.ezorm.core.param.Param;
 import org.hswebframework.ezorm.core.param.QueryParam;
@@ -95,14 +96,18 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     // set 已将赋值写入操作器。只有事件提供了可编辑字段时才需要回填。
     protected UpdateResultOperator executeNative(Map<String, Object> editable) {
         if (instance != null) {
-            applyColumns(instance, true, editable == null ? operator::set : editable::put);
+            // 保留监听器直接对实体的修改，但不能让实体旧值覆盖已经准备好的字段。
+            applyColumns(instance, true, editable == null ? operator::set : (column, value) -> {
+                if (Objects.equals(editable.get(column), tempInstance.get(column))) {
+                    editable.put(column, value);
+                }
+            });
         }
         if (editable != null) {
             editable.forEach((key, value) -> {
-                String column = columnName(key);
-                if (value != null && !excludes.contains(column)
-                    && !(tempInstance.get(column) instanceof UpdateAssignments.Expression)) {
-                    operator.set(column, value);
+                if (value != null && !excludes.contains(key)
+                    && !(tempInstance.get(key) instanceof UpdateAssignments.Expression)) {
+                    operator.set(key, value);
                 }
             });
         }
@@ -128,7 +133,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
 
         Map<String, Object> editable;
         if (!hasExpressions && excludes.isEmpty()) {
-            editable = tempInstance;
+            editable = instance == null ? tempInstance : new LinkedHashMap<>(tempInstance);
         } else {
             Map<String, UnaryOperator<Object>> rules = new LinkedHashMap<>();
             editable = new LinkedHashMap<>();
@@ -146,7 +151,8 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
             }
             if (originalValues == null) keys.add(submittedValues.value(Collections.unmodifiableMap(tempInstance)));
         }
-        keys.add(updateColumnInstance(editable));
+        // 监听器按属性名或列名回填时，始终覆盖同一项。
+        keys.add(updateColumnInstance(TransformedMap.transformingMap(editable, this::columnName, null)));
         return EventResultOperator.create(() -> mutation.apply(editable), UpdateResultOperator.class, table,
             MappingEventTypes.update_before, MappingEventTypes.update_after, keys.toArray(new ContextKeyValue<?>[0]));
     }

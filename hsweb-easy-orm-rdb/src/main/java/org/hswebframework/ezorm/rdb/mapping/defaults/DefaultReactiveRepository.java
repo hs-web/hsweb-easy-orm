@@ -190,7 +190,7 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
     public ReactiveUpdate<E> createUpdate() {
         return new DefaultReactiveUpdate<>(
             getTable()
-            , operator.dml().update(getTable())
+            , operator.dml()
             , mapping
             , this::applyContext
             , getDefaultContextKeyValue());
