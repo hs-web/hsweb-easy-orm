@@ -21,6 +21,8 @@
 
 同步、响应式仓储的 `createUpdate()` 和底层 `UpdateOperator` 共用 `setIfNull`、`increment`。例如 `update.setIfNull(Task::getStartedAt, now).increment(Task::getAttempt, 1)` 仅在数据库列为 NULL 时初始化起点，每次都增加计数。也可按属性名或真实列名赋值。条件批量更新可以用 `BuildParameterUpdateOperator` 描述相同操作，再传入 `getParameter()`。表达式在生成 SQL 时按表元数据解析列、编码并绑定参数，沿用普通更新的列去重规则。
 
+`UpdateAssignments.Expression.apply(current)` 可按每行旧值推算更新事件中的预期值。仅当列为空时 `IfNull` 使用新值，`Increment` 对数值按十进制相加，空值仍为空。事件处理器应保留提交的表达式，不能用预期值替换 SQL 中的原子更新。并发修改、数据库转换或触发器可能影响实际结果。
+
 ## 事务中的写前读取
 
 业务已按同一资源串行写入时，可用 `ReactiveRepository.requiresLockingRead()` 判断当前事务是否需要锁定读取。检查本身不加锁，也不启动事务。执行器从同一事务连接读取隔离级别并转换为 `TransactionIsolation`。JDBC 明确不支持事务时返回 `NONE`，未识别的厂商级别返回 `UNKNOWN`。
