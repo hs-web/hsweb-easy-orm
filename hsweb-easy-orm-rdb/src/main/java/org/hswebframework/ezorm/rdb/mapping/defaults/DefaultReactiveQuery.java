@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
+import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.core.param.Sort;
 import org.hswebframework.ezorm.rdb.events.ContextKeyValue;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrapper;
@@ -9,17 +10,14 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveQueryResultContext;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveQueryResultTransformer;
 import org.hswebframework.ezorm.rdb.mapping.events.DefaultReactiveResultHolder;
 import org.hswebframework.ezorm.rdb.mapping.events.MappingEventTypes;
-import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.TableOrViewMetadata;
 import org.hswebframework.ezorm.rdb.operator.DMLOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.query.ExecutableQueryOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
 import org.hswebframework.ezorm.rdb.operator.dml.query.QueryTableBindings;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
-import org.hswebframework.ezorm.rdb.operator.dml.update.ConditionalUpdateReturningRequest;
-import org.hswebframework.ezorm.rdb.operator.dml.update.ReactiveConditionalUpdateReturning;
-import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -60,19 +58,24 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
         return executionCopy(false);
     }
 
-    private DefaultReactiveQuery<T> executionCopy(boolean normalizeOrders) {
-        DefaultReactiveQuery<T> copy = new DefaultReactiveQuery<>(
-            tableMetadata, columnMapping, operator, wrapper, context);
-        copy.param = param.clone();
-        copy.param.setSorts(new ArrayList<>());
+    private static QueryParam copyParam(QueryParam param) {
+        QueryParam copy = param.clone();
+        copy.setSorts(new ArrayList<>(param.getSorts().size()));
         for (Sort sort : param.getSorts()) {
             Sort snapshot = new Sort(sort.getName());
             snapshot.setOrder(sort.getOrder());
             snapshot.setType(sort.getType());
             snapshot.setValue(sort.getValue());
             snapshot.setOpts(sort.getOpts() == null ? null : new HashMap<>(sort.getOpts()));
-            copy.param.getSorts().add(snapshot);
+            copy.getSorts().add(snapshot);
         }
+        return copy;
+    }
+
+    private DefaultReactiveQuery<T> executionCopy(boolean normalizeOrders) {
+        DefaultReactiveQuery<T> copy = new DefaultReactiveQuery<>(
+            tableMetadata, columnMapping, operator, wrapper, context);
+        copy.param = copyParam(param);
         for (SortOrder sort : orders) {
             if (normalizeOrders) {
                 // Preparation and native SQL must use the same subscription-private sort list.
@@ -223,28 +226,16 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
         }).contextWrite(context);
     }
 
-    @Override
-    public Mono<List<Map<String, Object>>> updateReturning(UpdateOperatorParameter mutation, List<String> identity,
-                                                            List<String> returning, int limit) {
-        if (!(tableMetadata instanceof RDBTableMetadata table)) {
-            return ReactiveQuery.super.updateReturning(mutation, identity, returning, limit);
-        }
-        return Mono.defer(() -> {
-            var execution = executionCopy(true);
-            var query = new ExecutableQueryOperator(table);
-            return execution.prepare(query, "updateReturning", state -> {
-                var criteria = state.getQueryParam();
-                query.context(criteria.getContext()).where(criteria.getTerms()).orderBy(execution.getSortOrder());
-                int size = limit;
-                if (criteria.isPaging()) {
-                    size = Math.min(limit, criteria.getPageSize());
-                    query.paging(criteria.getPageIndex(), size);
-                }
-                return table.findFeatureNow(ReactiveConditionalUpdateReturning.ID)
-                    .execute(new ConditionalUpdateReturningRequest(table, query.getParameter(), mutation,
-                                                                    identity, returning, size));
-            }).singleOrEmpty();
-        }).contextWrite(context);
+    Mono<QueryOperatorParameter> prepareCandidates(QueryParam candidates, int limit) {
+        param = copyParam(candidates);
+        var query = new ExecutableQueryOperator(tableMetadata);
+        return prepare(query, "updateReturning", state -> {
+            var criteria = state.getQueryParam();
+            query.context(criteria.getContext()).where(criteria.getTerms()).orderBy(getSortOrder());
+            query.paging(criteria.isPaging() ? criteria.getPageIndex() : 0,
+                         criteria.isPaging() ? Math.min(limit, criteria.getPageSize()) : limit);
+            return Mono.just(query.getParameter());
+        }).singleOrEmpty();
     }
 
     @Override

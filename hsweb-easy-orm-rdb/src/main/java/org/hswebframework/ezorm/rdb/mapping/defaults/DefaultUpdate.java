@@ -22,6 +22,7 @@ import org.hswebframework.ezorm.rdb.utils.PropertyUtils;
 
 import java.sql.JDBCType;
 import java.util.*;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static org.hswebframework.ezorm.rdb.events.ContextKeys.source;
@@ -45,8 +46,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     protected Set<ContextKeyValue<?>> contextKeyValues = new HashSet<>();
 
     protected Map<String, Object> tempInstance = new HashMap<>();
-    // 原子赋值不进入可回写的普通值映射，旧事件处理器也不能将它转换成实体字段。
-    protected Map<String, UpdateAssignments.Expression> expressions;
+    protected boolean hasExpressions;
     protected E instance;
 
     public DefaultUpdate(RDBTableMetadata table,
@@ -59,7 +59,6 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
         contextKeyValues.add(source(this));
         contextKeyValues.add(update(operator));
         contextKeyValues.add(tableMetadata(table));
-        contextKeyValues.add(updateColumnInstance(tempInstance));
         contextKeyValues.addAll(Arrays.asList(keyValues));
     }
 
@@ -84,58 +83,77 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     }
 
     protected UpdateResultOperator doExecute() {
-        return doExecute(() -> {
-            if (null != instance) {
-                applyColumns(instance, true);
-            }
-            if (expressions != null && !excludes.isEmpty()) {
-                for (String column : expressions.keySet()) {
-                    if (excludes.contains(column)) operator.set(column, null);
+        return executeWithEvents(editable -> {
+            if (instance != null) applyColumns(instance, editable, true);
+            editable.forEach((key, value) -> {
+                String column = columnName(key);
+                if (value != null && !excludes.contains(column)
+                    && !(tempInstance.get(column) instanceof UpdateAssignments.Expression)) {
+                    operator.set(column, value);
                 }
+            });
+            // prepare 中也允许通过 DSL 排除列。
+            for (String excluded : excludes) {
+                if (tempInstance.containsKey(excluded)) operator.set(excluded, null);
             }
-            for (Map.Entry<String, Object> entry : tempInstance.entrySet()) {
-                if (entry.getValue() != null) {
-                    String column = mapping
-                        .getColumnByName(entry.getKey())
-                        .map(RDBColumnMetadata::getName)
-                        .orElse(entry.getKey());
-                    if (excludes.contains(column)) {
-                        //忽略修改
-                        operator.set(column, null);
-                    } else if (expressions == null || !expressions.containsKey(column)) {
-                        operator.set(column, entry.getValue());
-                    }
-                }
-            }
-            return operator
-                .where(dsl -> terms.forEach(dsl::accept))
-                .execute();
+            return operator.where(dsl -> terms.forEach(dsl::accept)).execute();
         });
     }
 
     /** Use the same lifecycle and event context for native and alternative update mutations. */
     protected UpdateResultOperator doExecute(Supplier<UpdateResultOperator> mutation) {
-        return EventResultOperator.create(
-            mutation,
-            UpdateResultOperator.class,
-            table,
-            MappingEventTypes.update_before,
-            MappingEventTypes.update_after,
-            contextKeyValues.toArray(new ContextKeyValue[0])
-        );
+        return executeWithEvents(ignored -> mutation.get());
     }
 
-    private void applyColumns(E instance, boolean refresh) {
-        mapping
-            .getColumnPropertyMapping()
-            .entrySet()
-            .stream()
-            .filter(e -> includes.isEmpty() || includes.contains(e.getKey()) || includes.contains(e.getValue()))
-            .filter(e -> !excludes.contains(e.getKey()) && !excludes.contains(e.getValue())
-                && (!refresh || expressions == null || !expressions.containsKey(e.getKey())))
-            .forEach(e -> PropertyUtils
-                .getProperty(instance, e.getValue(), mapping)
-                .ifPresent(val -> this.set(e.getKey(), val)));
+    private UpdateResultOperator executeWithEvents(Function<Map<String, Object>, UpdateResultOperator> mutation) {
+        // 保留原始提交值。仅当可编辑值与提交值不同时，才为事件拆分有效赋值。
+        Map<String, Object> editable;
+        Collection<ContextKeyValue<?>> keys = contextKeyValues;
+        if (!hasExpressions && excludes.isEmpty()) {
+            editable = tempInstance;
+        } else {
+            keys = new ArrayList<>(contextKeyValues);
+            editable = new LinkedHashMap<>();
+            Map<String, UpdateAssignments.Expression> expressions = new LinkedHashMap<>();
+            for (var entry : tempInstance.entrySet()) {
+                if (excludes.contains(entry.getKey())) continue;
+                if (entry.getValue() instanceof UpdateAssignments.Expression expression) {
+                    expressions.put(entry.getKey(), expression);
+                } else {
+                    editable.put(entry.getKey(), entry.getValue());
+                }
+            }
+            if (!expressions.isEmpty()) {
+                keys.add(ContextKeyValue.of(UPDATE_EXPRESSIONS, Collections.unmodifiableMap(expressions)));
+            }
+            // 虚拟列拦截器已保留省略前的提交快照。
+            if (keys.stream().noneMatch(key -> submittedValues.getKey().equals(key.getKey()))) {
+                keys.add(submittedValues.value(Collections.unmodifiableMap(tempInstance)));
+            }
+        }
+        var context = keys.toArray(new ContextKeyValue<?>[keys.size() + 1]);
+        context[keys.size()] = updateColumnInstance(editable);
+        return EventResultOperator.create(() -> mutation.apply(editable), UpdateResultOperator.class, table,
+            MappingEventTypes.update_before, MappingEventTypes.update_after, context);
+    }
+
+    private String columnName(String property) {
+        return mapping.getColumnByName(property)
+            .or(() -> mapping.getColumnByProperty(property))
+            .map(RDBColumnMetadata::getName)
+            .orElse(property);
+    }
+
+    private void applyColumns(E instance, Map<String, Object> target, boolean refresh) {
+        mapping.getColumnPropertyMapping().forEach((column, property) -> {
+            if (!includes.isEmpty() && !includes.contains(column) && !includes.contains(property)) return;
+            if (excludes.contains(column)) return;
+            if (refresh && tempInstance.get(column) instanceof UpdateAssignments.Expression) return;
+            PropertyUtils.getProperty(instance, property, mapping).ifPresent(value -> {
+                if (refresh) target.put(column, value);
+                else set(column, value);
+            });
+        });
     }
 
     protected void omitColumns(String... columns) {
@@ -152,7 +170,6 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
         }
         excludes.addAll(omitted);
         omitted.forEach(tempInstance::remove);
-        if (expressions != null) expressions.keySet().removeAll(omitted);
         operator.removeColumns(omitted.toArray(new String[0]));
     }
 
@@ -165,14 +182,14 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
 
     @Override
     public ME excludes(String... properties) {
-        excludes.addAll(Arrays.asList(properties));
+        for (String property : properties) excludes.add(columnName(property));
         return (ME) this;
     }
 
     @Override
     public ME set(E entity) {
         contextKeyValues.add(MappingContextKeys.instance(entity));
-        applyColumns(entity, false);
+        applyColumns(entity, tempInstance, false);
         this.instance = entity;
         return (ME) this;
     }
@@ -180,23 +197,10 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     @Override
     public ME set(String column, Object value) {
         if (value != null) {
-            column = mapping
-                .getColumnByName(column)
-                .map(RDBColumnMetadata::getName)
-                .orElse(column);
-
+            column = columnName(column);
             operator.set(column, value);
-            if (value instanceof UpdateAssignments.Expression expression) {
-                if (expressions == null) {
-                    expressions = new LinkedHashMap<>();
-                    contextKeyValues.add(ContextKeyValue.of(UPDATE_EXPRESSIONS, Collections.unmodifiableMap(expressions)));
-                }
-                expressions.put(column, expression);
-                tempInstance.remove(column);
-            } else {
-                if (expressions != null) expressions.remove(column);
-                tempInstance.put(column, value);
-            }
+            tempInstance.put(column, value);
+            hasExpressions |= value instanceof UpdateAssignments.Expression;
         }
         return (ME) this;
     }
@@ -280,7 +284,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     public ME accept(Param param) {
         if (param instanceof UpdateParam) {
             includes.addAll(param.getIncludes());
-            excludes.addAll(param.getExcludes());
+            excludes(param.getExcludes().toArray(new String[0]));
             set((E) ((UpdateParam<?>) param).getData());
         }
         return DSLUpdate.super.accept(param);

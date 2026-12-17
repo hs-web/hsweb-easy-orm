@@ -1,16 +1,20 @@
 package org.hswebframework.ezorm.rdb.mapping;
 
+import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.mapping.defaults.SaveResult;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 响应式仓库接口
@@ -234,6 +238,16 @@ public interface ReactiveRepository<T, K> {
      * @return 动态查询器
      */
     ReactiveQuery<T> createQuery();
+
+    /**
+     * 在调用方事务中按候选条件、排序和上限批量更新，返回实际写入的行。
+     * 每次订阅独立应用查询范围，若有分页则限于首页且不超过 limit。仓储装饰器按写权限过滤。
+     * 单表操作，identity 必须包含完整主键。不触发逐行实体更新事件。
+     */
+    default Mono<List<Map<String, Object>>> updateReturning(QueryParam candidates, UpdateOperatorParameter mutation,
+                                                            List<String> identity, List<String> returning, int limit) {
+        return Mono.error(new UnsupportedOperationException("Conditional update returning unavailable"));
+    }
 
     /**
      * DSL动态更新

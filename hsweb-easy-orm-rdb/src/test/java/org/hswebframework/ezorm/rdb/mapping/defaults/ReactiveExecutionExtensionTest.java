@@ -42,6 +42,7 @@ import reactor.test.StepVerifier;
 import reactor.util.context.ContextView;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -161,14 +162,17 @@ public class ReactiveExecutionExtensionTest {
                 if (!ctx.hasKey("visibleId")) return Mono.error(new IllegalStateException("no scope"));
                 String id = ctx.get("visibleId");
                 if (id.equals("wait")) return Mono.<Void>never().doOnCancel(() -> cancelled.set(true));
-                state.getQueryParam().and("id", "lte", id);
+                assertEquals("desc", state.getQueryParam().getSorts().get(0).getOrder());
+                state.getQueryParam().getSorts().get(0).asc();
+                state.getQueryParam().and("id", "gte", id);
                 return Mono.empty();
             }));
         });
-        var query = repository.createQuery().orderBy(SortOrder.desc("id"));
+        var candidates = new QueryParam();
+        candidates.orderBy("id").desc();
         var update = new BuildParameterUpdateOperator();
         update.set("name", "claimed");
-        var result = query.updateReturning(update.getParameter(), List.of("id"), List.of("id", "name"), 1);
+        var result = repository.updateReturning(candidates, update.getParameter(), List.of("id"), List.of("id", "name"), 1);
         nativeCompletions.set(0);
         StepVerifier.create(result).expectErrorMessage("no scope").verify();
         assertTrue(result.contextWrite(ctx -> ctx.put("visibleId", "wait")).toFuture().cancel(true));
@@ -178,7 +182,8 @@ public class ReactiveExecutionExtensionTest {
             assertEquals(List.of(Map.of("id", id, "name", "claimed")),
                          result.contextWrite(ctx -> ctx.put("visibleId", id)).block());
         }
-        assertTrue(query.getParam().getTerms().isEmpty());
+        assertTrue(candidates.getTerms().isEmpty());
+        assertEquals("desc", candidates.getSorts().get(0).getOrder());
     }
 
     @Test
@@ -423,6 +428,31 @@ public class ReactiveExecutionExtensionTest {
         });
         StepVerifier.create(repository.createQuery().fetch(), 1).expectNextCount(1).thenCancel().verify();
         assertTrue(cancelled.get());
+    }
+
+    @Test
+    public void excludedAliasesStayInSubmittedValuesOnly() {
+        var calls = new AtomicInteger();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.update_before) return;
+            var submitted = event.get(MappingContextKeys.submittedValues).orElseThrow();
+            assertTrue(submitted.containsKey("create_time"));
+            assertFalse(event.get(ContextKey.of(MappingContextKeys.UPDATE_EXPRESSIONS)).isPresent());
+            var editable = event.get(MappingContextKeys.updateColumnInstance).orElseThrow();
+            assertEquals(Map.of("name", "changed"), editable);
+            editable.put("createTime", new Date());
+            calls.incrementAndGet();
+        });
+        repository.createUpdate().set("name", "changed").setIfNull(TestEntity::getCreateTime, new Date())
+            .excludes(TestEntity::getCreateTime).where("id", "1").execute().block();
+        repository.createUpdate().set("name", "changed").set("createTime", new Date())
+            .excludes("create_time").where("id", "2").execute().block();
+        assertEquals(2, calls.get());
+        for (String id : List.of("1", "2")) {
+            var row = repository.findById(id).block();
+            assertEquals("changed", row.getName());
+            assertNull(row.getCreateTime());
+        }
     }
 
     @Test
