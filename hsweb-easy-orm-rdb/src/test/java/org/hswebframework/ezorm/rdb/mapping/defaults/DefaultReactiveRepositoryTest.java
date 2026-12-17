@@ -61,6 +61,9 @@ public class DefaultReactiveRepositoryTest {
         StepVerifier.create(reactiveRepository.createQuery().countForUpdate())
                     .expectError(UnsupportedOperationException.class)
                     .verify();
+        StepVerifier.create(reactiveRepository.createQuery().forUpdate().aggregate(query -> Mono.just(1)))
+                    .expectError(UnsupportedOperationException.class)
+                    .verify();
         StepVerifier.create(reactiveRepository.createQuery().countLong())
                     .expectNextCount(1)
                     .verifyComplete();

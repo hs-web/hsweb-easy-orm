@@ -5,6 +5,7 @@ import org.hswebframework.ezorm.core.param.Sort;
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.events.ContextKey;
 import org.hswebframework.ezorm.rdb.events.EventListener;
+import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrappers;
 import org.hswebframework.ezorm.rdb.mapping.EntityColumnMapping;
 import org.hswebframework.ezorm.rdb.mapping.MappingFeatureType;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionContext;
@@ -23,6 +24,8 @@ import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.function.SimpleFunctionFragmentBuilder;
+import org.hswebframework.ezorm.rdb.operator.dml.query.NativeSelectColumn;
+import org.hswebframework.ezorm.rdb.operator.dml.query.Selects;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.hswebframework.ezorm.rdb.supports.h2.H2R2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
@@ -103,6 +106,65 @@ public class ReactiveExecutionExtensionTest {
         assertNull(repository.createQuery().where("id", "absent").fetchOne().block());
         assertEquals(2, nativeCompletions.get());
         assertEquals(0, nativeCancellations.get());
+    }
+
+    @Test
+    public void composedAggregatesPrepareIndependentlyPerSubscription() {
+        var executions = new ArrayList<ReactiveQueryResultContext>();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.select_before) return;
+            var state = event.get(MappingContextKeys.reactiveQueryResultContext).orElseThrow();
+            assertEquals("aggregate", state.getOperation());
+            assertSame(table, state.getTableMetadata());
+            assertSame(state.getColumnMapping(), event.get(MappingContextKeys.columnMapping).orElseThrow());
+            assertTrue(event.get(MappingContextKeys.dml).isPresent());
+            executions.add(state);
+            event.get(MappingContextKeys.reactiveResultHolder).orElseThrow().before(
+                Mono.deferContextual(ctx -> Mono.fromRunnable(() -> {
+                    assertTrue(ctx.hasKey(Logger.class));
+                    state.getQueryParam().and("id", "eq", ctx.get("visibleId"));
+                })));
+        });
+        var outer = repository.createQuery().select("name").orderBy(SortOrder.desc("id")).paging(2, 1);
+        var inner = repository.createQuery().where("name", "two");
+        var result = outer.aggregate(query -> inner
+            .aggregate(sub -> Mono.just(sub.select(Selects.count1().as("total")).getSql()))
+            .flatMap(sql -> query.select(Selects.max("id").as("visible"))
+                .select(NativeSelectColumn.of("(" + sql.getSql() + ")", sql.getParameters()).alias("matches"))
+                .fetch(ResultWrappers.lowerCase(ResultWrappers.map())).reactive().single()));
+
+        assertTrue(executions.isEmpty());
+        nativeCompletions.set(0);
+        var first = result.contextWrite(ctx -> ctx.put("visibleId", "1")).block();
+        var second = result.contextWrite(ctx -> ctx.put("visibleId", "2")).block();
+        assertEquals("1", first.get("visible"));
+        assertEquals(0, ((Number) first.get("matches")).intValue());
+        assertEquals("2", second.get("visible"));
+        assertEquals(1, ((Number) second.get("matches")).intValue());
+        assertEquals(2, nativeCompletions.get());
+        assertEquals(4, executions.stream().distinct().count());
+        assertTrue(outer.getParam().getTerms().isEmpty());
+        assertEquals(1, inner.getParam().getTerms().size());
+    }
+
+    @Test
+    public void failedOrCancelledPreparationDoesNotRunAggregate() {
+        var failure = new IllegalStateException("scope");
+        var cancelled = new AtomicBoolean();
+        var calls = new AtomicInteger();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type == MappingEventTypes.select_before) {
+                event.get(MappingContextKeys.reactiveResultHolder).orElseThrow().before(
+                    calls.getAndIncrement() == 0 ? Mono.error(failure) :
+                        Mono.<Void>never().doOnCancel(() -> cancelled.set(true)));
+            }
+        });
+        var result = repository.createQuery().aggregate(query -> Mono.error(new AssertionError("executed")));
+        StepVerifier.create(result).expectErrorMatches(error -> error == failure).verify();
+        // 等待订阅进入异步过滤后再取消，避免在订阅过滤器之前就取消。
+        var pending = result.toFuture();
+        assertTrue(pending.cancel(true));
+        assertTrue(cancelled.get());
     }
 
     @Test

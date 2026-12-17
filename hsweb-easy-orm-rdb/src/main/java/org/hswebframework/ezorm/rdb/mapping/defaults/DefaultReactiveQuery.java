@@ -13,6 +13,7 @@ import org.hswebframework.ezorm.rdb.metadata.TableOrViewMetadata;
 import org.hswebframework.ezorm.rdb.operator.DMLOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryTableBindings;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
@@ -23,6 +24,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -190,6 +192,25 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
                     type(type)
                 ));
         return holder.doBefore().thenMany(Flux.defer(() -> Flux.from(executor.apply(queryOperator.clone(), resultContext))));
+    }
+
+    @Override
+    public <R> Mono<R> aggregate(Function<QueryOperator, Mono<R>> action) {
+        return Mono.defer(() -> {
+            var execution = executionCopy(true);
+            var query = operator.query(tableMetadata)
+                .bindTables(new QueryTableBindings(Map.of(tableMetadata.getName(), tableMetadata)));
+            return execution.<R>doFetch(query, "aggregate", (prepared, state) -> {
+                var criteria = state.getQueryParam();
+                if (criteria.isForUpdate()) {
+                    if (!LockingRead.of(tableMetadata).supportsLockingAggregate()) {
+                        return Mono.error(new UnsupportedOperationException("Locking aggregate unavailable"));
+                    }
+                    prepared.forUpdate();
+                }
+                return action.apply(prepared.context(criteria.getContext()).where(criteria.getTerms()));
+            }).singleOrEmpty();
+        }).contextWrite(context);
     }
 
     @Override

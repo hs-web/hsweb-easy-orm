@@ -166,6 +166,8 @@ JPA 实体属性从属性描述符、getter 返回类型和 setter 参数类型�
 
 ## 聚合计数
 
+`ReactiveQuery.aggregate(query -> ...)` 用于单结果聚合。回调接收已绑定实体表、应用查询条件的 `QueryOperator`，可返回查询结果或带绑定参数的 `SqlRequest` 以组成子查询。每次订阅独立执行 `select_before` 和异步过滤，操作名为 `aggregate`。实体投影、排序、分页和结果增强不参与聚合。查询显式要求锁定时，沿用表的锁定聚合能力。
+
 内置 `count` 函数默认生成 `count(列)`。查询方可通过 `SelectColumn.option("countRows", true)` 显式请求行数计数；表元数据确认目标列非空时生成 `count(*)`，此时 `countRows` 优先于 `distinct`、`arg` 等选项，其他情况沿用原有生成逻辑。调用方需确保关联查询不会将目标列扩展为 NULL。自定义 `count` 函数仍按其自身实现处理该选项；旧版本不识别 `countRows` 时继续按原有选项生成 SQL。实际性能取决于索引和执行计划。
 
 ## 响应式实体执行扩展
