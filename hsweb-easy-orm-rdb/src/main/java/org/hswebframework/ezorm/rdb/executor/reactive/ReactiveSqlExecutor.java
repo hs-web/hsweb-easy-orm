@@ -21,6 +21,11 @@ import java.util.Map;
  */
 public interface ReactiveSqlExecutor extends Feature {
 
+    /** 当前事务连接的隔离级别（SQL 标准名称）。不能确定时不返回猜测值。 */
+    default Mono<String> transactionIsolation() {
+        return Mono.empty();
+    }
+
     String ID_VALUE = "reactiveSqlExecutor";
     FeatureId<ReactiveSqlExecutor> ID = FeatureId.of(ID_VALUE);
 

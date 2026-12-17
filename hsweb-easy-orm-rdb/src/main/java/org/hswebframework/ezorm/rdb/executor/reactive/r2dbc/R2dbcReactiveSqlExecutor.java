@@ -53,6 +53,13 @@ public abstract class R2dbcReactiveSqlExecutor implements ReactiveSqlExecutor {
     @Deprecated
     protected abstract Mono<Connection> getConnection();
 
+    @Override
+    public Mono<String> transactionIsolation() {
+        return doInConnection(connection -> Mono.justOrEmpty(connection.getTransactionIsolationLevel()))
+            .map(IsolationLevel::asSql)
+            .singleOrEmpty();
+    }
+
     protected <T> Flux<T> doInConnection(Function<Connection, Publisher<T>> handler) {
         return getConnection()
             .flatMapMany(source -> Flux

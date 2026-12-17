@@ -23,6 +23,14 @@ public class NativeSqlUpdateColumn extends UpdateColumn implements NativeSql {
         return update;
     }
 
+    /** 仅在列值为空时赋值，使用列元数据和绑定参数。 */
+    public static NativeSqlUpdateColumn setIfNull(RDBColumnMetadata column, Object value) {
+        String name = column.getQuoteName();
+        var update = of(column.getName(), name + " = COALESCE(" + name + ", ?)", value);
+        update.setValue(value);
+        return update;
+    }
+
     public static NativeSqlUpdateColumn of(String column, String sql, Object... parameters) {
         NativeSqlUpdateColumn updateColumn = new NativeSqlUpdateColumn();
         updateColumn.setSql(sql);

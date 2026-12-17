@@ -1,6 +1,7 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
 import org.hswebframework.ezorm.rdb.TestSyncSqlExecutor;
+import org.hswebframework.ezorm.rdb.TestJdbcReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.mapping.*;
 import org.hswebframework.ezorm.rdb.mapping.jpa.JpaEntityTableMetadataParser;
@@ -22,12 +23,36 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.sql.Connection;
 import java.util.Date;
 import java.util.List;
 
 public class DefaultReactiveRepositoryTest {
 
     private ReactiveRepository<TestEntity, String> reactiveRepository;
+
+    @Test
+    public void isolationIsReadFromTheBoundConnectionOnEverySubscription() throws Exception {
+        var provider = new H2ConnectionProvider();
+        try (var connection = provider.getConnection()) {
+            var isolation = new TestJdbcReactiveSqlExecutor(provider).transactionIsolation();
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            StepVerifier.create(isolation).expectNext("READ COMMITTED").verifyComplete();
+            connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            StepVerifier.create(isolation).expectNext("REPEATABLE READ").verifyComplete();
+        }
+    }
+
+    @Test
+    public void transactionReadVisibility() {
+        Assert.assertEquals("entity_test", reactiveRepository.getTableMetadata().getName());
+        StepVerifier.create(reactiveRepository.requiresLockingRead())
+                    .expectNext(false)
+                    .verifyComplete();
+        StepVerifier.create(reactiveRepository.createQuery().countForUpdate())
+                    .expectError(UnsupportedOperationException.class)
+                    .verify();
+    }
 
     @Before
     public void init() {

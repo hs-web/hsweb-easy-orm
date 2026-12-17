@@ -25,6 +25,11 @@ public interface ReactiveQuery<T> extends DSLQuery<ReactiveQuery<T>> {
      */
     Mono<Integer> count();
 
+    /** 对符合条件的行执行锁定计数，不支持时禁止静默降级为快照读。 */
+    default Mono<Long> countForUpdate() {
+        return Mono.error(new UnsupportedOperationException("Locking aggregate unavailable"));
+    }
+
     /**
      * 执行count查询,并返回count查询结果.
      *

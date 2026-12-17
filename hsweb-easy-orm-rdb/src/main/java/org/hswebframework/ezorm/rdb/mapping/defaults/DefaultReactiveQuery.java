@@ -217,16 +217,29 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
 
     @Override
     public Mono<Long> countLong() {
+        return countLong(false);
+    }
+
+    @Override
+    public Mono<Long> countForUpdate() {
+        if (!tableMetadata.getDialect().supportsLockingAggregate()) {
+            return ReactiveQuery.super.countForUpdate();
+        }
+        return countLong(true);
+    }
+
+    private Mono<Long> countLong(boolean lock) {
         Mono<Long> result = hasResultTransformer()
-            ? Mono.defer(() -> executionCopy(true).countLongRows())
-            : countLongRows();
+            ? Mono.defer(() -> executionCopy(true).countLongRows(lock))
+            : countLongRows(lock);
         return result.contextWrite(context);
     }
 
-    private Mono<Long> countLongRows() {
+    private Mono<Long> countLongRows(boolean lock) {
         QueryOperator queryOperator = operator
             .query(tableMetadata)
-            .select(count1().as("_total"));
+            .select(count1().as("_total"))
+            .when(lock, QueryOperator::forUpdate);
         return this
             .doFetch(queryOperator, "count", (_opt, ignored) -> _opt
                 .context(param.getContext())

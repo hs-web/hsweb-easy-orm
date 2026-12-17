@@ -51,6 +51,11 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
     }
 
     @Override
+    public RDBTableMetadata getTableMetadata() {
+        return getTable();
+    }
+
+    @Override
     public boolean isResultCacheable() {
         return getTable().getFeature(ReactiveQueryResultTransformer.ID)
             .map(ReactiveQueryResultTransformer::isResultCacheable)

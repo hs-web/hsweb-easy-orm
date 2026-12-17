@@ -42,6 +42,17 @@ public abstract class JdbcReactiveSqlExecutor extends JdbcSqlExecutor implements
     }
 
     @Override
+    public Mono<String> transactionIsolation() {
+        return doInConnection(connection -> Mono.fromCallable(() -> switch (connection.getTransactionIsolation()) {
+            case Connection.TRANSACTION_READ_COMMITTED -> "READ COMMITTED";
+            case Connection.TRANSACTION_REPEATABLE_READ -> "REPEATABLE READ";
+            case Connection.TRANSACTION_SERIALIZABLE -> "SERIALIZABLE";
+            case Connection.TRANSACTION_READ_UNCOMMITTED -> "READ UNCOMMITTED";
+            default -> null;
+        })).as(this::wrapOperator).singleOrEmpty();
+    }
+
+    @Override
     public Mono<Integer> update(Publisher<SqlRequest> request) {
         return Flux
             .deferContextual(

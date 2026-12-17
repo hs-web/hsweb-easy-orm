@@ -1,6 +1,8 @@
 package org.hswebframework.ezorm.rdb.mapping;
 
+import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.mapping.defaults.SaveResult;
+import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
@@ -17,6 +19,31 @@ import java.util.Collection;
  * @since 4.0.0
  */
 public interface ReactiveRepository<T, K> {
+
+    /** 获取当前仓储绑定的表。延迟到执行时访问，以兼容动态映射和代理。 */
+    default RDBTableMetadata getTableMetadata() {
+        throw new UnsupportedOperationException("Repository does not expose table metadata");
+    }
+
+    /**
+     * 已按资源串行写入时，检查当前事务能否用普通查询看到前一写入者的提交。
+     * 返回 true 时必须使用锁定读。旧快照不能通过锁定读刷新时拒绝继续。
+     */
+    default Mono<Boolean> requiresLockingRead() {
+        RDBTableMetadata table = getTableMetadata();
+        return table.findFeatureNow(ReactiveSqlExecutor.ID).transactionIsolation()
+            .switchIfEmpty(Mono.error(() -> new IllegalStateException("Transaction isolation unavailable")))
+            .map(level -> {
+                if ("READ COMMITTED".equalsIgnoreCase(level)) {
+                    return false;
+                }
+                if (table.getDialect().supportsLockingAggregate()
+                    && ("REPEATABLE READ".equalsIgnoreCase(level) || "SERIALIZABLE".equalsIgnoreCase(level))) {
+                    return true;
+                }
+                throw new UnsupportedOperationException("Cannot guarantee current reads at " + level);
+            });
+    }
 
     /**
      * Whether complete entity results may be shared between subscribers in an identity-only cache.

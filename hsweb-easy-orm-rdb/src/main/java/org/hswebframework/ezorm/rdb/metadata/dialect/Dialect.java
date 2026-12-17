@@ -33,6 +33,11 @@ import java.util.List;
  */
 public interface Dialect extends Feature {
 
+    /** 是否可对聚合查询执行锁定读并读取最新已提交数据。 */
+    default boolean supportsLockingAggregate() {
+        return false;
+    }
+
     @Override
     default RDBFeatureType getType() {
         return RDBFeatureType.dialect;
