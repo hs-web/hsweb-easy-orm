@@ -15,6 +15,7 @@ import reactor.util.context.Context;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.LinkedHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>> implements ReactiveUpdate<E> {
@@ -42,9 +43,14 @@ public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>
                 ReactiveCrudExecutionInterceptor interceptor = table.getFeatureNow(ReactiveCrudExecutionInterceptor.ID);
                 DefaultReactiveUpdate<E> execution = executionCopy();
                 AtomicBoolean continuationSubscribed = new AtomicBoolean();
+                var changed = execution.tempInstance;
+                if (execution.expressions != null) {
+                    changed = new LinkedHashMap<>(changed);
+                    changed.putAll(execution.expressions);
+                }
                 ReactiveCrudExecutionContext executionContext = new ReactiveCrudExecutionContext(
                     table, mapping, ReactiveCrudExecutionContext.Operation.UPDATE,
-                    instance, execution.tempInstance, execution.toQueryParam(), execution,
+                    instance, changed, execution.toQueryParam(), execution,
                     Integer.class, execution::omitColumns,
                     mutation -> executeOnce(continuationSubscribed, () -> execution.doVirtualUpdate(mutation).reactive()));
                 execution.contextKeyValues.add(MappingContextKeys.submittedValues.value(executionContext.getChangedValues()));
@@ -83,11 +89,13 @@ public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>
         copy.includes.addAll(includes);
         copy.excludes.addAll(excludes);
         copy.tempInstance.putAll(tempInstance);
+        if (expressions != null) expressions.forEach(copy::set);
         copy.instance = instance;
         for (ContextKeyValue<?> value : contextKeyValues) {
             String key = value.getKey();
             if (!key.equals(org.hswebframework.ezorm.rdb.events.ContextKeys.source.getKey())
                 && !key.equals(MappingContextKeys.update.getKey())
+                && !key.equals(MappingContextKeys.UPDATE_EXPRESSIONS)
                 && !key.equals(MappingContextKeys.updateColumnInstance.getKey())) {
                 copy.contextKeyValues.add(value);
             }

@@ -15,6 +15,7 @@ import org.hswebframework.ezorm.rdb.mapping.events.MappingEventTypes;
 import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
 import org.hswebframework.ezorm.rdb.utils.PropertyUtils;
@@ -44,6 +45,8 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     protected Set<ContextKeyValue<?>> contextKeyValues = new HashSet<>();
 
     protected Map<String, Object> tempInstance = new HashMap<>();
+    // 原子赋值不进入可回写的普通值映射，旧事件处理器也不能将它转换成实体字段。
+    protected Map<String, UpdateAssignments.Expression> expressions;
     protected E instance;
 
     public DefaultUpdate(RDBTableMetadata table,
@@ -83,7 +86,12 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     protected UpdateResultOperator doExecute() {
         return doExecute(() -> {
             if (null != instance) {
-                applyColumns(instance);
+                applyColumns(instance, true);
+            }
+            if (expressions != null && !excludes.isEmpty()) {
+                for (String column : expressions.keySet()) {
+                    if (excludes.contains(column)) operator.set(column, null);
+                }
             }
             for (Map.Entry<String, Object> entry : tempInstance.entrySet()) {
                 if (entry.getValue() != null) {
@@ -94,7 +102,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
                     if (excludes.contains(column)) {
                         //忽略修改
                         operator.set(column, null);
-                    } else {
+                    } else if (expressions == null || !expressions.containsKey(column)) {
                         operator.set(column, entry.getValue());
                     }
                 }
@@ -117,13 +125,14 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
         );
     }
 
-    private void applyColumns(E instance) {
+    private void applyColumns(E instance, boolean refresh) {
         mapping
             .getColumnPropertyMapping()
             .entrySet()
             .stream()
             .filter(e -> includes.isEmpty() || includes.contains(e.getKey()) || includes.contains(e.getValue()))
-            .filter(e -> !excludes.contains(e.getKey()) && !excludes.contains(e.getValue()))
+            .filter(e -> !excludes.contains(e.getKey()) && !excludes.contains(e.getValue())
+                && (!refresh || expressions == null || !expressions.containsKey(e.getKey())))
             .forEach(e -> PropertyUtils
                 .getProperty(instance, e.getValue(), mapping)
                 .ifPresent(val -> this.set(e.getKey(), val)));
@@ -143,6 +152,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
         }
         excludes.addAll(omitted);
         omitted.forEach(tempInstance::remove);
+        if (expressions != null) expressions.keySet().removeAll(omitted);
         operator.removeColumns(omitted.toArray(new String[0]));
     }
 
@@ -162,7 +172,7 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     @Override
     public ME set(E entity) {
         contextKeyValues.add(MappingContextKeys.instance(entity));
-        applyColumns(entity);
+        applyColumns(entity, false);
         this.instance = entity;
         return (ME) this;
     }
@@ -176,7 +186,17 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
                 .orElse(column);
 
             operator.set(column, value);
-            tempInstance.put(column, value);
+            if (value instanceof UpdateAssignments.Expression expression) {
+                if (expressions == null) {
+                    expressions = new LinkedHashMap<>();
+                    contextKeyValues.add(ContextKeyValue.of(UPDATE_EXPRESSIONS, Collections.unmodifiableMap(expressions)));
+                }
+                expressions.put(column, expression);
+                tempInstance.remove(column);
+            } else {
+                if (expressions != null) expressions.remove(column);
+                tempInstance.put(column, value);
+            }
         }
         return (ME) this;
     }

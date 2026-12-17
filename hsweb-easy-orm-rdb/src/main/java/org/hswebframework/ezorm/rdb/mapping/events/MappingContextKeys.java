@@ -25,6 +25,9 @@ public interface MappingContextKeys {
 
     ContextKey<Map<String,Object>> updateColumnInstance = ContextKey.of("updateColumnInstance");
 
+    /** 只读的物理列名到 UnaryOperator 的映射。使用常量键，旧执行器没有该上下文时仍可处理普通更新。 */
+    String UPDATE_EXPRESSIONS = "updateExpressions";
+
     /** Immutable submitted update values, before virtual-column omission or lifecycle mutation. */
     ContextKey<Map<String,Object>> submittedValues = ContextKey.of("submittedValues");
 

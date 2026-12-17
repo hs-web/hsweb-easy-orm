@@ -9,12 +9,17 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveQueryResultContext;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveQueryResultTransformer;
 import org.hswebframework.ezorm.rdb.mapping.events.DefaultReactiveResultHolder;
 import org.hswebframework.ezorm.rdb.mapping.events.MappingEventTypes;
+import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.TableOrViewMetadata;
 import org.hswebframework.ezorm.rdb.operator.DMLOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.query.ExecutableQueryOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
 import org.hswebframework.ezorm.rdb.operator.dml.query.QueryTableBindings;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ConditionalUpdateReturningRequest;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ReactiveConditionalUpdateReturning;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -174,6 +179,11 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
 
     private <O> Flux<O> doFetch(QueryOperator queryOperator, String type,
                                BiFunction<QueryOperator, ReactiveQueryResultContext, Publisher<O>> executor) {
+        return prepare(queryOperator, type, state -> executor.apply(queryOperator.clone(), state));
+    }
+
+    private <O> Flux<O> prepare(QueryOperator queryOperator, String type,
+                                Function<ReactiveQueryResultContext, Publisher<O>> executor) {
         DefaultReactiveResultHolder holder = new DefaultReactiveResultHolder();
         ReactiveQueryResultContext resultContext = new ReactiveQueryResultContext(
             tableMetadata, columnMapping, type, param);
@@ -191,7 +201,7 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
                     executorType("reactive"),
                     type(type)
                 ));
-        return holder.doBefore().thenMany(Flux.defer(() -> Flux.from(executor.apply(queryOperator.clone(), resultContext))));
+        return holder.doBefore().thenMany(Flux.defer(() -> Flux.from(executor.apply(resultContext))));
     }
 
     @Override
@@ -209,6 +219,30 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
                     prepared.forUpdate();
                 }
                 return action.apply(prepared.context(criteria.getContext()).where(criteria.getTerms()));
+            }).singleOrEmpty();
+        }).contextWrite(context);
+    }
+
+    @Override
+    public Mono<List<Map<String, Object>>> updateReturning(UpdateOperatorParameter mutation, List<String> identity,
+                                                            List<String> returning, int limit) {
+        if (!(tableMetadata instanceof RDBTableMetadata table)) {
+            return ReactiveQuery.super.updateReturning(mutation, identity, returning, limit);
+        }
+        return Mono.defer(() -> {
+            var execution = executionCopy(true);
+            var query = new ExecutableQueryOperator(table);
+            return execution.prepare(query, "updateReturning", state -> {
+                var criteria = state.getQueryParam();
+                query.context(criteria.getContext()).where(criteria.getTerms()).orderBy(execution.getSortOrder());
+                int size = limit;
+                if (criteria.isPaging()) {
+                    size = Math.min(limit, criteria.getPageSize());
+                    query.paging(criteria.getPageIndex(), size);
+                }
+                return table.findFeatureNow(ReactiveConditionalUpdateReturning.ID)
+                    .execute(new ConditionalUpdateReturningRequest(table, query.getParameter(), mutation,
+                                                                    identity, returning, size));
             }).singleOrEmpty();
         }).contextWrite(context);
     }

@@ -21,6 +21,8 @@
 
 同步、响应式仓储的 `createUpdate()` 和底层 `UpdateOperator` 共用 `setIfNull`、`increment`。例如 `update.setIfNull(Task::getStartedAt, now).increment(Task::getAttempt, 1)` 仅在数据库列为 NULL 时初始化起点，每次都增加计数。也可按属性名或真实列名赋值。条件批量更新可以用 `BuildParameterUpdateOperator` 描述相同操作，再传入 `getParameter()`。表达式在生成 SQL 时按表元数据解析列、编码并绑定参数，沿用普通更新的列去重规则。
 
+原子列不出现在可编辑的 `updateColumnInstance` 中。事件上下文的可选键 `MappingContextKeys.UPDATE_EXPRESSIONS` 提供从物理列名到 `UnaryOperator<Object>` 的只读映射。旧监听器可继续回填普通字段，若需要原子列的预期值，须读取该映射。
+
 `UpdateAssignments.Expression.apply(current)` 可按每行旧值推算更新事件中的预期值。仅当列为空时 `IfNull` 使用新值，`Increment` 对数值按十进制相加，空值仍为空。事件处理器应保留提交的表达式，不能用预期值替换 SQL 中的原子更新。并发修改、数据库转换或触发器可能影响实际结果。
 
 ## 事务中的写前读取
@@ -165,6 +167,8 @@ JPA 实体属性从属性描述符、getter 返回类型和 setter 参数类型�
 集中验证入口：`mvn -pl hsweb-easy-orm-rdb -am -Dtest=SyncCrudEventContextIntegrationTest,DefaultSyncRepositoryTest,DefaultReactiveRepositoryTest,DefaultQueryUpdateCoverageTest,DefaultSyncQueryTest -Dsurefire.failIfNoSpecifiedTests=false test`。旧 CRUD 用例验证查询及操作兼容性，新用例验证 Update/Delete/insert/save 的正式事件代理路径；hsweb-framework 的 `SyncTreeCrudRegressionTest`、`ReactiveTreeCrudCoverageTest` 验证 insert/save/delete 的实体事件和事务链路。本修复基于 `4.2`，坐标为 `org.hswebframework:hsweb-easy-orm-rdb:4.2.2-SNAPSHOT`；交付时须先合入并发布可消费的 easy-orm 依赖，再发布 hsweb-framework 及下游 components。修复后的上游 snapshot 尚未正式发布，干净 CI 须先发布或从该上游源码正式构建依赖，不能依赖开发机的本地安装结果。
 
 ## 聚合计数
+
+`ReactiveQuery.updateReturning(mutation, identity, returning, limit)` 在调用方事务内按范围和顺序更新候选，返回实际写入的行。每次订阅独立执行 `select_before`（操作名 `updateReturning`），等待同步与异步过滤完成后才限量。它复用原生条件批量更新或逐行条件更新，不触发实体逐行修改事件。仓储装饰器需按写权限注入条件。直接执行底层 `ConditionalUpdateReturningRequest` 时由调用方提供完整的范围条件。
 
 `ReactiveQuery.aggregate(query -> ...)` 用于单结果聚合。回调接收已绑定实体表、应用查询条件的 `QueryOperator`，可返回查询结果或带绑定参数的 `SqlRequest` 以组成子查询。每次订阅独立执行 `select_before` 和异步过滤，操作名为 `aggregate`。实体投影、排序、分页和结果增强不参与聚合。查询显式要求锁定时，沿用表的锁定聚合能力。
 

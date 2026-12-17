@@ -1,9 +1,12 @@
 package org.hswebframework.ezorm.rdb.mapping;
 
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
@@ -27,6 +30,15 @@ public interface ReactiveQuery<T> extends DSLQuery<ReactiveQuery<T>> {
      */
     default <R> Mono<R> aggregate(Function<QueryOperator, Mono<R>> action) {
         return Mono.error(new UnsupportedOperationException("Aggregate queries unavailable"));
+    }
+
+    /**
+     * 在调用方事务中，先应用查询范围，再按排序和上限更新候选行，返回实际更新的行。
+     * 单表操作，identity 必须包含完整主键。沿用条件批量更新能力，不触发逐行实体更新事件。
+     */
+    default Mono<List<Map<String, Object>>> updateReturning(UpdateOperatorParameter mutation, List<String> identity,
+                                                            List<String> returning, int limit) {
+        return Mono.error(new UnsupportedOperationException("Conditional update returning unavailable"));
     }
 
     /**
