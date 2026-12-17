@@ -12,6 +12,7 @@ import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
 import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 
+import java.util.HashSet;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -100,6 +101,7 @@ public class DefaultReactiveUpdate<E> extends DefaultUpdate<E, ReactiveUpdate<E>
         copy.tempInstance.putAll(tempInstance);
         copy.hasExpressions = hasExpressions;
         copy.instance = instance;
+        if (explicitColumns != null) copy.explicitColumns = new HashSet<>(explicitColumns);
         copy.contextKeyValues = contextKeyValues;
         return copy;
     }

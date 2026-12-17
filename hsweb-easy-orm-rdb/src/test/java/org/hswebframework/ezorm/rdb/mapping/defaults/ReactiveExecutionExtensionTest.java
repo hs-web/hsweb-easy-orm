@@ -23,6 +23,7 @@ import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.function.SimpleFunctionFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.dml.query.NativeSelectColumn;
 import org.hswebframework.ezorm.rdb.operator.dml.query.Selects;
@@ -460,6 +461,25 @@ public class ReactiveExecutionExtensionTest {
             assertEquals(Integer.valueOf(0), update.set("name", "denied").where("id", "1").execute().block());
             assertEquals(1, calls.get());
             assertEquals("one", repository.findById("1").block().getName());
+        }
+    }
+
+    @Test
+    public void laterAssignmentsOverrideEntityRefreshAcrossSubscriptions() {
+        table.addFeature((EventListener) (type, event) -> {});
+        var patch = entity(null, "input");
+        patch.setCreateTime(new Date(1000));
+        patch.setState((byte) 1);
+        var update = repository.createUpdate().set(patch)
+            .set("name", NativeSql.of("upper(name)"))
+            .setNull("create_time").set("state", (byte) 2)
+            .where("id", "1").execute();
+        for (int i = 0; i < 2; i++) {
+            assertEquals(Integer.valueOf(1), update.block());
+            var stored = repository.findById("1").block();
+            assertEquals("ONE", stored.getName());
+            assertNull(stored.getCreateTime());
+            assertEquals(Byte.valueOf((byte) 2), stored.getState());
         }
     }
 

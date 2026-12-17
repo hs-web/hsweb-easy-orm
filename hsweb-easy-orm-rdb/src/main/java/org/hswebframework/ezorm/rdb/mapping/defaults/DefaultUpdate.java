@@ -54,6 +54,8 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     protected boolean hasExpressions;
     protected Map<String, Object> originalValues;
     protected E instance;
+    // 仅在混用实体和逐列赋值时记录，避免执行时用实体旧值覆盖后续赋值。
+    protected Set<String> explicitColumns;
 
     public DefaultUpdate(RDBTableMetadata table,
                          UpdateOperator operator,
@@ -168,7 +170,8 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
         mapping.getColumnPropertyMapping().forEach((column, property) -> {
             if (!includes.isEmpty() && !includes.contains(column) && !includes.contains(property)) return;
             if (excludes.contains(column)) return;
-            if (refresh && tempInstance.get(column) instanceof UpdateAssignments.Expression) return;
+            if (refresh && (explicitColumns != null && explicitColumns.contains(column)
+                || tempInstance.get(column) instanceof UpdateAssignments.Expression)) return;
             PropertyUtils.getProperty(instance, property, mapping).ifPresent(value -> setter.accept(column, value));
         });
     }
@@ -205,6 +208,8 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
 
     @Override
     public ME set(E entity) {
+        this.instance = null;
+        this.explicitColumns = null;
         applyColumns(entity, false, this::set);
         this.instance = entity;
         return (ME) this;
@@ -214,6 +219,10 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     public ME set(String column, Object value) {
         if (value != null) {
             column = columnName(column);
+            if (instance != null) {
+                if (explicitColumns == null) explicitColumns = new HashSet<>();
+                explicitColumns.add(column);
+            }
             operator.set(column, value);
             tempInstance.put(column, value);
             hasExpressions |= value instanceof UpdateAssignments.Expression;

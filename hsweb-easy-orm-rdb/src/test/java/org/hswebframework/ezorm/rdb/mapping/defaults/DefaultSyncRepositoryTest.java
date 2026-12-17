@@ -84,6 +84,24 @@ public class DefaultSyncRepositoryTest {
     }
 
     @Test
+    public void explicitColumnsAndEntityFollowAssignmentOrder() {
+        var entity = new TestEntity();
+        entity.setId("sync-order");
+        entity.setName("initial");
+        entity.setCreateTime(new Date(1000));
+        repository.save(entity);
+
+        repository.createUpdate().set(entity).set("name", "explicit")
+                  .setNull(TestEntity::getCreateTime).where(entity::getId).execute();
+        var updated = repository.findById(entity.getId()).orElseThrow();
+        Assert.assertEquals("explicit", updated.getName());
+        Assert.assertNull(updated.getCreateTime());
+
+        repository.createUpdate().set("name", "first").set(entity).where(entity::getId).execute();
+        Assert.assertEquals("initial", repository.findById(entity.getId()).orElseThrow().getName());
+    }
+
+    @Test
     public void conditionalAssignmentAndIncrementUseTheMappedColumn() {
         var entity = new TestEntity();
         entity.setId("sync-assignments");
