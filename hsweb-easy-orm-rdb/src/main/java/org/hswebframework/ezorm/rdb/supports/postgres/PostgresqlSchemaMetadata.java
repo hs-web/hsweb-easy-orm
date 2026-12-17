@@ -51,6 +51,11 @@ public class PostgresqlSchemaMetadata extends RDBSchemaMetadata {
     }
 
     @Override
+    public boolean supportsImplicitUpdate() {
+        return true;
+    }
+
+    @Override
     public void addTable(RDBTableMetadata metadata) {
         metadata.addFeature(new PostgresqlBatchUpsertOperator(metadata));
         metadata.addFeature(new PostgresqlSortOrderFragmentBuilder(metadata));

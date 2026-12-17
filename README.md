@@ -7,6 +7,10 @@
 
 # 场景
 
+## 响应式单语句更新
+
+PostgreSQL 普通更新构造器生成的单条 UPDATE 可通过 `ReactiveSqlExecutor.updateSingle` 执行。执行器默认沿用原更新入口，支持隐式事务的实现可减少独立更新的事务往返。已有事务仍由调用方控制。批量请求、多语句和其他方言沿用原路径。
+
 ## 有限条件更新与返回值
 
 `hsweb-easy-orm-rdb` 的 `ReactiveConditionalUpdateReturning` 负责在调用方事务中有序、限量选择候选，按条件更新并返回成功行。通过 `table.findFeatureNow(ReactiveConditionalUpdateReturning.ID)` 获取实现。使用 `ConditionalUpdateReturningRequest` 指定单表条件、排序、包含完整主键的标识列、修改和返回列。标识列不可修改。返回值按请求列名映射，保持修改前的候选顺序。调用方负责事务、业务身份、租约和重试。

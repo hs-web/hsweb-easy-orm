@@ -224,6 +224,11 @@ public class RDBSchemaMetadata extends AbstractSchemaMetadata {
             .map(this::metadataParsed);
     }
 
+    /** 当前数据库是否允许普通单条 UPDATE 在没有外层事务时使用隐式事务。 */
+    public boolean supportsImplicitUpdate() {
+        return false;
+    }
+
     public RDBTableMetadata newTable(String name) {
         RDBTableMetadata tableMetadata = new RDBTableMetadata(name);
         tableMetadata.setSchema(this);
