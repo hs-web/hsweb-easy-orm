@@ -12,6 +12,7 @@ import org.hswebframework.ezorm.rdb.mapping.events.MappingEventTypes;
 import org.hswebframework.ezorm.rdb.metadata.TableOrViewMetadata;
 import org.hswebframework.ezorm.rdb.operator.DMLOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
@@ -222,7 +223,7 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
 
     @Override
     public Mono<Long> countForUpdate() {
-        if (!tableMetadata.getDialect().supportsLockingAggregate()) {
+        if (!LockingRead.of(tableMetadata).supportsLockingAggregate()) {
             return ReactiveQuery.super.countForUpdate();
         }
         return countLong(true);

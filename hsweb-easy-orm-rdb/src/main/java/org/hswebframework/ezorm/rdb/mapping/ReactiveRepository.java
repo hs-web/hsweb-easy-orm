@@ -5,6 +5,7 @@ import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.mapping.defaults.SaveResult;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
@@ -34,7 +35,7 @@ public interface ReactiveRepository<T, K> {
         RDBTableMetadata table = getTableMetadata();
         return table.findFeatureNow(ReactiveSqlExecutor.ID).transactionIsolation()
             .defaultIfEmpty(TransactionIsolation.UNKNOWN)
-            .map(table.getDialect()::requiresLockingRead);
+            .map(LockingRead.of(table)::requiresLockingRead);
     }
 
     /**

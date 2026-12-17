@@ -1,7 +1,6 @@
 package org.hswebframework.ezorm.rdb.supports.mysql;
 
 
-import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.metadata.DataType;
 import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.LiteralDataType;
@@ -14,19 +13,6 @@ import java.sql.Date;
 import java.sql.JDBCType;
 
 public class MysqlDialect extends DefaultDialect {
-    @Override
-    public boolean requiresLockingRead(TransactionIsolation isolation) {
-        // InnoDB 锁定读读取当前版本，不沿用事务的一致性快照。
-        return isolation == TransactionIsolation.REPEATABLE_READ
-            || isolation == TransactionIsolation.SERIALIZABLE
-            || super.requiresLockingRead(isolation);
-    }
-
-    @Override
-    public boolean supportsLockingAggregate() {
-        return true;
-    }
-
     @Override
     protected String buildExactStringType(String dataType) {
         return dataType + " character set utf8mb4 collate utf8mb4_0900_bin";

@@ -14,6 +14,7 @@ import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.ddl.TableDDLResultOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.JoinType;
+import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2R2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
@@ -45,16 +46,24 @@ public class DefaultReactiveRepositoryTest {
     }
 
     @Test
-    public void currentReadDependsOnIsolationAndDialect() {
-        Assert.assertFalse(Dialect.MYSQL.requiresLockingRead(TransactionIsolation.READ_COMMITTED));
-        Assert.assertTrue(Dialect.MYSQL.requiresLockingRead(TransactionIsolation.REPEATABLE_READ));
-        Assert.assertTrue(Dialect.MYSQL.requiresLockingRead(TransactionIsolation.SERIALIZABLE));
-        Assert.assertThrows(UnsupportedOperationException.class,
-                            () -> Dialect.POSTGRES.requiresLockingRead(TransactionIsolation.REPEATABLE_READ));
-        for (var level : List.of(TransactionIsolation.READ_UNCOMMITTED,
-                                 TransactionIsolation.NONE, TransactionIsolation.UNKNOWN)) {
-            Assert.assertThrows(UnsupportedOperationException.class, () -> Dialect.MYSQL.requiresLockingRead(level));
-        }
+    public void currentReadDoesNotImplyLockingAggregate() {
+        reactiveRepository.getTableMetadata().addFeature(new LockingRead() {
+            @Override
+            public boolean requiresLockingRead(TransactionIsolation isolation) {
+                Assert.assertEquals(TransactionIsolation.READ_COMMITTED, isolation);
+                return true;
+            }
+        });
+
+        StepVerifier.create(reactiveRepository.requiresLockingRead())
+                    .expectNext(true)
+                    .verifyComplete();
+        StepVerifier.create(reactiveRepository.createQuery().countForUpdate())
+                    .expectError(UnsupportedOperationException.class)
+                    .verify();
+        StepVerifier.create(reactiveRepository.createQuery().countLong())
+                    .expectNextCount(1)
+                    .verifyComplete();
     }
 
     @Test
