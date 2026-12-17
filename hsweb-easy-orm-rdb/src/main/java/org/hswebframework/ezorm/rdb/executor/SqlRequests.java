@@ -7,15 +7,6 @@ import lombok.NoArgsConstructor;
 public abstract class SqlRequests {
 
     /**
-     * 判断构造器生成的请求能否按单条语句执行。原生片段含分号时保守回退。
-     */
-    public static boolean isSingleStatement(SqlRequest request) {
-        return !(request instanceof BatchSqlRequest)
-            && request.isNotEmpty()
-            && request.getSql().indexOf(';') < 0;
-    }
-
-    /**
      * 基于SQL字符和参数构造SQL请求
      * <p>
      * 如果sql中有占位符表达式{@code #{ }},则使用模版方式进行创建{@link SqlRequests#template(String, Object)}

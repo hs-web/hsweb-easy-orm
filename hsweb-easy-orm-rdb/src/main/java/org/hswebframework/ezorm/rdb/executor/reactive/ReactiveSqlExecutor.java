@@ -48,21 +48,6 @@ public interface ReactiveSqlExecutor extends Feature {
     Mono<Integer> update(Publisher<SqlRequest> request);
 
     /**
-     * 未显式支持的执行器仍直接调用原 update 入口，保留代理上的事务和拦截器。
-     */
-    default boolean supportsSingleUpdate() {
-        return false;
-    }
-
-    /**
-     * 执行构造器确认的单条 UPDATE。实现可在没有外层事务时使用自动提交。
-     * 批量请求和多语句必须走 {@link #update(Publisher)}。
-     */
-    default Mono<Integer> updateSingle(SqlRequest request) {
-        return update(Mono.just(request));
-    }
-
-    /**
      * 执行SQL语句,忽略结果.
      *
      * @param request SQL请求
