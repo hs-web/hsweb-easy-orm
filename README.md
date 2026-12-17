@@ -9,7 +9,7 @@
 
 ## 响应式更新
 
-普通响应式更新在每次订阅时生成请求并调用 `ReactiveSqlExecutor.update(SqlRequest)`。只实现流式入口的执行器继续使用接口默认委托。具体事务策略由执行器决定。
+普通响应式更新和只生成一个请求的原生 UPSERT 在每次订阅时生成请求并调用 `ReactiveSqlExecutor.update(SqlRequest)`。只实现流式入口的执行器继续使用接口默认委托。具体事务策略由执行器决定。
 
 ## 有限条件更新与返回值
 

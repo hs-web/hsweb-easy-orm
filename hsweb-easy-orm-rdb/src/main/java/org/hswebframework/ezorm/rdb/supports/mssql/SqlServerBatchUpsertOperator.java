@@ -242,7 +242,7 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
         public Mono<SaveResult> reactive() {
             return Mono
                 .fromSupplier(sqlRequest)
-                .as(table.findFeatureNow(ReactiveSqlExecutor.ID)::update)
+                .flatMap(table.findFeatureNow(ReactiveSqlExecutor.ID)::update)
                 .map(i -> SaveResult.of(0, i))
                 .as(ExceptionUtils.translation(table));
         }
@@ -266,7 +266,7 @@ public class SqlServerBatchUpsertOperator implements SaveOrUpdateOperator {
         public Mono<SaveResult> reactive() {
             return Mono
                 .fromSupplier(sqlRequest)
-                .as(table.findFeatureNow(ReactiveSqlExecutor.ID)::update)
+                .flatMap(table.findFeatureNow(ReactiveSqlExecutor.ID)::update)
                 .map(i -> SaveResult.of(i, 0))
                 .as(ExceptionUtils.translation(table));
         }
