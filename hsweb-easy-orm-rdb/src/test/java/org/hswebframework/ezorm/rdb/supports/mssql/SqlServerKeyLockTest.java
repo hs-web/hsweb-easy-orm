@@ -1,7 +1,6 @@
 package org.hswebframework.ezorm.rdb.supports.mssql;
 
 import io.r2dbc.spi.Connection;
-import io.r2dbc.spi.Result;
 import org.hswebframework.ezorm.rdb.R2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.SqlRequests;
@@ -15,9 +14,11 @@ import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.LongStream;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class SqlServerKeyLockTest {
@@ -41,11 +42,15 @@ public class SqlServerKeyLockTest {
                 "select count(*) as held from sys.dm_tran_locks where request_session_id = @@spid and resource_type = 'APPLICATION'"),
                 ResultWrappers.column("held", Number.class::cast)).single().block().intValue());
 
-            // 等待数据库确认第二个事务已阻塞，再取消并回滚，避免依赖固定等待时间。
+            // 驱动取消订阅后仍需排空当前响应。由连接限制等待，持锁方保持事务不结束。
+            Mono.from(second.setLockWaitTimeout(Duration.ofSeconds(3))).block();
             Mono.from(second.beginTransaction()).block();
-            var waiting = lock.acquire(waiter, List.of(-65536L, 0L)).toFuture();
+            var entered = new AtomicBoolean();
+            var waiting = lock.acquire(waiter, List.of(-65536L, 0L))
+                              .doOnNext(count -> entered.set(true))
+                              .toFuture();
             sql.select(SqlRequests.of("select count(*) as blocked from sys.dm_tran_locks "
-                           + "where resource_type = 'APPLICATION' and request_status = 'WAIT'"),
+                           + "where resource_database_id = db_id() and resource_type = 'APPLICATION' and request_status = 'WAIT'"),
                        ResultWrappers.column("blocked", Number.class::cast))
                .single().filter(n -> n.intValue() > 0)
                .repeatWhenEmpty(attempts -> attempts.delayElements(Duration.ofMillis(20)))
@@ -53,19 +58,19 @@ public class SqlServerKeyLockTest {
             assertTrue(waiting.cancel(true));
             Mono.from(second.rollbackTransaction()).block(Duration.ofSeconds(10));
 
-            Flux.from(second.createStatement("set lock_timeout 0").execute()).concatMap(Result::getRowsUpdated).then().block();
+            assertFalse(entered.get());
+            Mono.from(second.setLockWaitTimeout(Duration.ZERO)).block();
             Mono.from(second.beginTransaction()).block();
             // 与 0 同槽的 -65536 仍可获取，随后遇到已持有的键，必须停止。
             assertEquals(1, lock.acquire(waiter, List.of(-65536L, 0L, 65536L))
                                 .block(Duration.ofSeconds(5)).intValue());
-            Mono.from(first.commitTransaction()).block();
-            assertEquals(1, lock.acquire(waiter, List.of(Long.MAX_VALUE)).block().intValue());
             Mono.from(second.rollbackTransaction()).block();
+            assertEquals(1, lock.acquire(owner, List.of(-65536L)).block(Duration.ofSeconds(5)).intValue());
+            Mono.from(first.commitTransaction()).block();
 
-            Mono.from(first.beginTransaction()).block();
-            assertEquals(2, lock.acquire(owner, List.of(-65536L, Long.MAX_VALUE))
-                                .block(Duration.ofSeconds(5)).intValue());
-            Mono.from(first.rollbackTransaction()).block();
+            Mono.from(second.beginTransaction()).block();
+            assertEquals(2, lock.acquire(waiter, List.of(-65536L, Long.MAX_VALUE)).block().intValue());
+            Mono.from(second.rollbackTransaction()).block();
         } finally {
             Mono.from(first.close()).block();
             Mono.from(second.close()).block();
@@ -77,7 +82,7 @@ public class SqlServerKeyLockTest {
         var provider = new MSSQLR2dbcConnectionProvider();
         var keys = LongStream.range(10000, 10016).boxed().toList();
         // 两个连接竞争同一组资源，核对逐键和整批申请持有的键数。
-        for (int batch : new int[]{1, 16}) {
+        for (int batch : new int[]{1, 16, 16, 1}) {
             long start = System.nanoTime();
             Flux.range(0, 2)
                 .flatMap(i -> Flux.usingWhen(provider.getConnection(), connection -> {
