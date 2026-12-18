@@ -17,6 +17,7 @@ public class MysqlSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new MysqlCreateTableSqlBuilder());
         addFeature(new MysqlAlterTableSqlBuilder());
         addFeature(new MysqlPaginator());
+        addFeature(new MysqlLockingRead());
         addFeature(new LockingConditionalUpdateReturning());
 
         addFeature(new MysqlIndexMetadataParser(this));

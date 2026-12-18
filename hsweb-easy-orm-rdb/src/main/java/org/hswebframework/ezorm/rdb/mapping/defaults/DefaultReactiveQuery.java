@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
+import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.core.param.Sort;
 import org.hswebframework.ezorm.rdb.events.ContextKeyValue;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrapper;
@@ -12,6 +13,10 @@ import org.hswebframework.ezorm.rdb.mapping.events.MappingEventTypes;
 import org.hswebframework.ezorm.rdb.metadata.TableOrViewMetadata;
 import org.hswebframework.ezorm.rdb.operator.DMLOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.query.ExecutableQueryOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
+import org.hswebframework.ezorm.rdb.operator.dml.query.QueryTableBindings;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
@@ -22,6 +27,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
@@ -52,19 +58,24 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
         return executionCopy(false);
     }
 
-    private DefaultReactiveQuery<T> executionCopy(boolean normalizeOrders) {
-        DefaultReactiveQuery<T> copy = new DefaultReactiveQuery<>(
-            tableMetadata, columnMapping, operator, wrapper, context);
-        copy.param = param.clone();
-        copy.param.setSorts(new ArrayList<>());
+    private static QueryParam copyParam(QueryParam param) {
+        QueryParam copy = param.clone();
+        copy.setSorts(new ArrayList<>(param.getSorts().size()));
         for (Sort sort : param.getSorts()) {
             Sort snapshot = new Sort(sort.getName());
             snapshot.setOrder(sort.getOrder());
             snapshot.setType(sort.getType());
             snapshot.setValue(sort.getValue());
             snapshot.setOpts(sort.getOpts() == null ? null : new HashMap<>(sort.getOpts()));
-            copy.param.getSorts().add(snapshot);
+            copy.getSorts().add(snapshot);
         }
+        return copy;
+    }
+
+    private DefaultReactiveQuery<T> executionCopy(boolean normalizeOrders) {
+        DefaultReactiveQuery<T> copy = new DefaultReactiveQuery<>(
+            tableMetadata, columnMapping, operator, wrapper, context);
+        copy.param = copyParam(param);
         for (SortOrder sort : orders) {
             if (normalizeOrders) {
                 // Preparation and native SQL must use the same subscription-private sort list.
@@ -171,6 +182,11 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
 
     private <O> Flux<O> doFetch(QueryOperator queryOperator, String type,
                                BiFunction<QueryOperator, ReactiveQueryResultContext, Publisher<O>> executor) {
+        return prepare(queryOperator, type, state -> executor.apply(queryOperator.clone(), state));
+    }
+
+    private <O> Flux<O> prepare(QueryOperator queryOperator, String type,
+                                Function<ReactiveQueryResultContext, Publisher<O>> executor) {
         DefaultReactiveResultHolder holder = new DefaultReactiveResultHolder();
         ReactiveQueryResultContext resultContext = new ReactiveQueryResultContext(
             tableMetadata, columnMapping, type, param);
@@ -188,7 +204,38 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
                     executorType("reactive"),
                     type(type)
                 ));
-        return holder.doBefore().thenMany(Flux.defer(() -> Flux.from(executor.apply(queryOperator.clone(), resultContext))));
+        return holder.doBefore().thenMany(Flux.defer(() -> Flux.from(executor.apply(resultContext))));
+    }
+
+    @Override
+    public <R> Mono<R> aggregate(Function<QueryOperator, Mono<R>> action) {
+        return Mono.defer(() -> {
+            var execution = executionCopy(true);
+            var query = operator.query(tableMetadata)
+                .bindTables(new QueryTableBindings(Map.of(tableMetadata.getName(), tableMetadata)));
+            return execution.<R>doFetch(query, "aggregate", (prepared, state) -> {
+                var criteria = state.getQueryParam();
+                if (criteria.isForUpdate()) {
+                    if (!LockingRead.of(tableMetadata).supportsLockingAggregate()) {
+                        return Mono.error(new UnsupportedOperationException("Locking aggregate unavailable"));
+                    }
+                    prepared.forUpdate();
+                }
+                return action.apply(prepared.context(criteria.getContext()).where(criteria.getTerms()));
+            }).singleOrEmpty();
+        }).contextWrite(context);
+    }
+
+    Mono<QueryOperatorParameter> prepareCandidates(QueryParam candidates, int limit) {
+        param = copyParam(candidates);
+        var query = new ExecutableQueryOperator(tableMetadata);
+        return prepare(query, "updateReturning", state -> {
+            var criteria = state.getQueryParam();
+            query.context(criteria.getContext()).where(criteria.getTerms()).orderBy(getSortOrder());
+            query.paging(criteria.isPaging() ? criteria.getPageIndex() : 0,
+                         criteria.isPaging() ? Math.min(limit, criteria.getPageSize()) : limit);
+            return Mono.just(query.getParameter());
+        }).singleOrEmpty();
     }
 
     @Override
@@ -217,16 +264,29 @@ public class DefaultReactiveQuery<T> extends DefaultQuery<T, ReactiveQuery<T>> i
 
     @Override
     public Mono<Long> countLong() {
+        return countLong(false);
+    }
+
+    @Override
+    public Mono<Long> countForUpdate() {
+        if (!LockingRead.of(tableMetadata).supportsLockingAggregate()) {
+            return ReactiveQuery.super.countForUpdate();
+        }
+        return countLong(true);
+    }
+
+    private Mono<Long> countLong(boolean lock) {
         Mono<Long> result = hasResultTransformer()
-            ? Mono.defer(() -> executionCopy(true).countLongRows())
-            : countLongRows();
+            ? Mono.defer(() -> executionCopy(true).countLongRows(lock))
+            : countLongRows(lock);
         return result.contextWrite(context);
     }
 
-    private Mono<Long> countLongRows() {
+    private Mono<Long> countLongRows(boolean lock) {
         QueryOperator queryOperator = operator
             .query(tableMetadata)
-            .select(count1().as("_total"));
+            .select(count1().as("_total"))
+            .when(lock, QueryOperator::forUpdate);
         return this
             .doFetch(queryOperator, "count", (_opt, ignored) -> _opt
                 .context(param.getContext())

@@ -25,6 +25,9 @@ public interface MappingContextKeys {
 
     ContextKey<Map<String,Object>> updateColumnInstance = ContextKey.of("updateColumnInstance");
 
+    /** 只读列的事件值计算规则，按物理列名索引。排除列保留旧值，原子列按旧值计算。 */
+    String UPDATE_EXPRESSIONS = "updateExpressions";
+
     /** Immutable submitted update values, before virtual-column omission or lifecycle mutation. */
     ContextKey<Map<String,Object>> submittedValues = ContextKey.of("submittedValues");
 

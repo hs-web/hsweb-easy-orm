@@ -11,6 +11,7 @@ import org.hswebframework.ezorm.rdb.executor.DefaultColumnWrapperContext;
 import org.hswebframework.ezorm.rdb.executor.NullValue;
 import org.hswebframework.ezorm.rdb.executor.R2dbcParameterBinder;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
+import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrapper;
 import org.reactivestreams.Publisher;
@@ -52,6 +53,29 @@ public abstract class R2dbcReactiveSqlExecutor implements ReactiveSqlExecutor {
      */
     @Deprecated
     protected abstract Mono<Connection> getConnection();
+
+    @Override
+    public Mono<TransactionIsolation> transactionIsolation() {
+        return doInConnection(connection -> Mono.justOrEmpty(connection.getTransactionIsolationLevel()))
+            .map(R2dbcReactiveSqlExecutor::toTransactionIsolation)
+            .single(TransactionIsolation.UNKNOWN);
+    }
+
+    static TransactionIsolation toTransactionIsolation(IsolationLevel level) {
+        if (IsolationLevel.READ_COMMITTED.equals(level)) {
+            return TransactionIsolation.READ_COMMITTED;
+        }
+        if (IsolationLevel.REPEATABLE_READ.equals(level)) {
+            return TransactionIsolation.REPEATABLE_READ;
+        }
+        if (IsolationLevel.SERIALIZABLE.equals(level)) {
+            return TransactionIsolation.SERIALIZABLE;
+        }
+        if (IsolationLevel.READ_UNCOMMITTED.equals(level)) {
+            return TransactionIsolation.READ_UNCOMMITTED;
+        }
+        return TransactionIsolation.UNKNOWN;
+    }
 
     protected <T> Flux<T> doInConnection(Function<Connection, Publisher<T>> handler) {
         return getConnection()

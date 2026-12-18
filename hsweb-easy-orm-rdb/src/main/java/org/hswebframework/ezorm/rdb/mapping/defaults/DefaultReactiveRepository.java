@@ -1,6 +1,7 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
 import org.apache.commons.collections4.CollectionUtils;
+import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.rdb.events.ContextKey;
 import org.hswebframework.ezorm.rdb.events.ContextKeys;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrapper;
@@ -14,6 +15,9 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionInterceptor;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.DatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ConditionalUpdateReturningRequest;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ReactiveConditionalUpdateReturning;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
 import org.reactivestreams.Publisher;
 import org.slf4j.Logger;
 import reactor.core.publisher.Flux;
@@ -21,6 +25,8 @@ import reactor.core.publisher.Mono;
 import reactor.util.context.Context;
 
 import java.util.Collection;
+import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -48,6 +54,11 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
 
     private static Logger getLogger(Class<?> type) {
         return org.slf4j.LoggerFactory.getLogger(type);
+    }
+
+    @Override
+    public RDBTableMetadata getTableMetadata() {
+        return getTable();
     }
 
     @Override
@@ -151,7 +162,11 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
 
     @Override
     public ReactiveQuery<E> createQuery() {
-        return new DefaultReactiveQuery<>(getTable()
+        return createQuery(getTable());
+    }
+
+    private DefaultReactiveQuery<E> createQuery(RDBTableMetadata table) {
+        return new DefaultReactiveQuery<>(table
             , mapping
             , operator.dml()
             , wrapper
@@ -160,10 +175,22 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
     }
 
     @Override
+    public Mono<List<Map<String, Object>>> updateReturning(QueryParam candidates, UpdateOperatorParameter mutation,
+                                                           List<String> identity, List<String> returning, int limit) {
+        return Mono.defer(() -> {
+            var table = getTable();
+            return createQuery(table).prepareCandidates(candidates, limit)
+                .flatMap(query -> table.findFeatureNow(ReactiveConditionalUpdateReturning.ID)
+                    .execute(new ConditionalUpdateReturningRequest(table, query, mutation,
+                                                                    identity, returning, query.getPageSize())));
+        }).contextWrite(this::applyContext);
+    }
+
+    @Override
     public ReactiveUpdate<E> createUpdate() {
         return new DefaultReactiveUpdate<>(
             getTable()
-            , operator.dml().update(getTable())
+            , operator.dml()
             , mapping
             , this::applyContext
             , getDefaultContextKeyValue());

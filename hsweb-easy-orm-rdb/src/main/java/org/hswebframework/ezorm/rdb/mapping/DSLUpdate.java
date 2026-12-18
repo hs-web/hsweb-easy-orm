@@ -5,6 +5,7 @@ import org.hswebframework.ezorm.core.Conditional;
 import org.hswebframework.ezorm.core.MethodReferenceColumn;
 import org.hswebframework.ezorm.core.StaticMethodReferenceColumn;
 import org.hswebframework.ezorm.core.param.QueryParam;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
 
 import java.util.Arrays;
 import java.util.function.BiFunction;
@@ -18,7 +19,7 @@ import java.util.function.Supplier;
  * @author zhouhao
  * @since 4.0.0
  */
-public interface DSLUpdate<E, ME extends DSLUpdate<?,?>> extends Conditional<ME> {
+public interface DSLUpdate<E, ME extends DSLUpdate<?,?>> extends Conditional<ME>, UpdateAssignments<ME> {
 
     /**
      * 指定只需要更新的属性(列)
@@ -135,7 +136,18 @@ public interface DSLUpdate<E, ME extends DSLUpdate<?,?>> extends Conditional<ME>
      * @param value  值
      * @return this
      */
+    @Override
     ME set(String column, Object value);
+
+    /** 仅在数据库中当前列值为 NULL 时赋值。 */
+    default ME setIfNull(StaticMethodReferenceColumn<E> column, Object value) {
+        return setIfNull(column.getColumn(), value);
+    }
+
+    /** 原子自增，增量允许为负数。 */
+    default ME increment(StaticMethodReferenceColumn<E> column, Number delta) {
+        return increment(column.getColumn(), delta);
+    }
 
     /**
      * 设置属性(列)的值为<code>null</code>

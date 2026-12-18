@@ -9,6 +9,7 @@ import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.*;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateColumn;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
 
@@ -64,50 +65,31 @@ public class DefaultUpdateSqlBuilder extends AbstractTermsFragmentBuilder<Update
         int index = 0;
 
         for (UpdateColumn column : parameter.getColumns()) {
-            SqlFragments columnFragments = EmptySqlFragments.INSTANCE;
-            RDBColumnMetadata columnMetadata = table.getColumn(column.getColumn()).orElse(null);
-            if (columnMetadata != null && columnMetadata.isUpdatable()) {
-                Object value = column.getValue();
-                if (value == null) {
-                    continue;
-                }
-                if (column instanceof NativeSql) {
-                    columnFragments = SimpleSqlFragments
-                        .of(
-                            ((NativeSql) column).getSql(),
-                            ((NativeSql) column).getParameters()
-                        );
-                }
-                //字段去重
-                else if (distinctColumns.add(columnMetadata)) {
-                    //函数
-                    if (column.getFunction() != null) {
-                        columnFragments = new BatchSqlFragments(2, 1)
-                            .addSql(columnMetadata.getQuoteName(), "=")
-                            .add(
-                                columnMetadata
-                                    .findFeatureNow(createFeatureId(column.getFunction()))
-                                    .create(columnMetadata.getName(), columnMetadata, column)
-                            );
-                    }
-                    else {
-                        // 普通赋值直接追加，避免为每列创建独立的片段容器。
-                        if (index++ != 0) {
-                            fragments.add(SqlFragments.COMMA);
-                        }
-                        fragments.addSql(columnMetadata.getQuoteName(), "=")
-                            .addValue(SqlFragments.encodeValue(columnMetadata, value));
-                        continue;
-                    }
-
-                }
+            RDBColumnMetadata metadata = table.getColumn(column.getColumn()).orElse(null);
+            Object value = column.getValue();
+            if (metadata == null || !metadata.isUpdatable() || value == null || !distinctColumns.add(metadata)) {
+                continue;
             }
-
-            if (columnFragments.isNotEmpty()) {
-                if (index++ != 0) {
-                    fragments.add(SqlFragments.COMMA);
-                }
-                fragments.add(columnFragments);
+            if (index++ != 0) {
+                fragments.add(SqlFragments.COMMA);
+            }
+            if (column instanceof NativeSql sql) {
+                fragments.addSql(sql.getSql()).addParameter(sql.getParameters());
+                continue;
+            }
+            String name = metadata.getQuoteName();
+            fragments.addSql(name, "=");
+            if (column.getFunction() != null) {
+                fragments.add(metadata.findFeatureNow(createFeatureId(column.getFunction()))
+                    .create(metadata.getName(), metadata, column));
+            } else if (value instanceof UpdateAssignments.IfNull init) {
+                fragments.addSql("COALESCE(", name, ",")
+                         .addValue(SqlFragments.encodeValue(metadata, init.value()))
+                         .addSql(")");
+            } else if (value instanceof UpdateAssignments.Increment add) {
+                fragments.addSql(name, "+").addValue(SqlFragments.encodeValue(metadata, add.delta()));
+            } else {
+                fragments.addValue(SqlFragments.encodeValue(metadata, value));
             }
         }
         if (index == 0) {

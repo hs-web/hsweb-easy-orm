@@ -17,6 +17,35 @@
 
 调用方须让所有语句使用同一事务连接，异常时回滚。批量更新需要驱动返回匹配行数。更新数或回读标识与锁定记录不符时，整次操作失败，调用方须回滚所有批次，不自动重发。
 
+## 列更新表达式
+
+同步、响应式仓储的 `createUpdate()` 和底层 `UpdateOperator` 共用 `setIfNull`、`increment`。例如 `update.setIfNull(Task::getStartedAt, now).increment(Task::getAttempt, 1)` 仅在数据库列为 NULL 时初始化起点，每次都增加计数。也可按属性名或真实列名赋值。条件批量更新可以用 `BuildParameterUpdateOperator` 描述相同操作，再传入 `getParameter()`。表达式在生成 SQL 时按表元数据解析列、编码并绑定参数，沿用普通更新的列去重规则。
+
+逐列更新按有效赋值的声明顺序生成 SET 子句。重复指定同一列时以最后一次显式赋值为准。响应式订阅复制及事件回填保留该顺序，监听器修改已有字段时只改变值，新增字段追加在原有赋值之后。跨列引用的求值顺序由数据库决定。
+
+`excludes` 同时接受实体属性名和物理列名。可编辑的 `updateColumnInstance` 仅包含本次有效的普通赋值，排除的列和原子列均不会由事件回写。原始提交快照仍保留显式提交的值。事件上下文的可选键 `MappingContextKeys.UPDATE_EXPRESSIONS` 提供从物理列名到 `UnaryOperator<Object>` 的只读映射。排除列返回原值，原子列按旧值计算预期值。旧监听器可以继续回填普通字段。
+
+仓储创建的响应式更新在启用映射事件或 CRUD 执行拦截器时，按订阅隔离赋值、条件和事件上下文。直接构造 `DefaultReactiveUpdate` 时，普通更新沿用传入的操作器和 `doExecute()` 扩展点。仅执行拦截器需要该操作器支持 `copy()`。事件通过属性名或列名回填同一字段时只保留一项，已编辑字段优先于实体原值。先 `set(entity)` 再对同一列赋值时，后续的普通值、`setNull` 和表达式都优先于实体回填。未覆盖列仍可由监听器直接修改实体。
+
+`UpdateAssignments.Expression.apply(current)` 可按每行旧值推算更新事件中的预期值。仅当列为空时 `IfNull` 使用新值，`Increment` 对数值按十进制相加，空值仍为空。事件处理器应保留提交的表达式，不能用预期值替换 SQL 中的原子更新。并发修改、数据库转换或触发器可能影响实际结果。
+
+## 事务中的写前读取
+
+业务已按同一资源串行写入时，可用 `ReactiveRepository.requiresLockingRead()` 判断当前事务是否需要锁定读取。检查本身不加锁，也不启动事务。执行器从同一事务连接读取隔离级别并转换为 `TransactionIsolation`。JDBC 明确不支持事务时返回 `NONE`，未识别的厂商级别返回 `UNKNOWN`。
+
+`LockingRead` 分别判断当前读和锁定聚合能力。通过 `addFeature` 注册，按表、Schema、数据库的顺序查找。未注册时仅允许读已提交下的普通读取，不支持锁定聚合。无法保证可见性时明确报错。
+
+| 内置 Schema | 登记锁内可直接读取 | 需要显式锁定读 | 锁定聚合 |
+| --- | --- | --- | --- |
+| MySQL InnoDB | 读已提交 | 可重复读、可串行化 | 支持 |
+| PostgreSQL、openGauss 行存 | 读已提交、等效于读已提交的读未提交 | 无 | 不支持 |
+| SQL Server 常规磁盘表 | 读已提交、可重复读、可串行化 | 无 | 支持 `UPDLOCK` |
+| 其他或未注册 | 读已提交 | 无 | 不支持 |
+
+表中未列出的隔离级别无法保证锁后可见性，调用 `requiresLockingRead()` 时会明确报错。使用通用 Schema 时，仅选择方言不会启用对应的读取能力。确认存储引擎支持后可显式注册，例如 `schema.addFeature(new MysqlLockingRead())`。
+
+对已存在的行用 `forUpdate().fetchOne()`，对聚合用 `countForUpdate()`。锁定计数会锁定扫描范围，应有合适索引，尤其要避免先锁定空区间再并发插入。普通 `count()` 和 `countLong()` 行为不变。
+
 ## 表绑定
 
 查询可通过 `query.bindTables(new QueryTableBindings(tables))` 在服务端显式绑定本次操作的表映射，
@@ -141,7 +170,13 @@ JPA 实体属性从属性描述符、getter 返回类型和 setter 参数类型�
 
 集中验证入口：`mvn -pl hsweb-easy-orm-rdb -am -Dtest=SyncCrudEventContextIntegrationTest,DefaultSyncRepositoryTest,DefaultReactiveRepositoryTest,DefaultQueryUpdateCoverageTest,DefaultSyncQueryTest -Dsurefire.failIfNoSpecifiedTests=false test`。旧 CRUD 用例验证查询及操作兼容性，新用例验证 Update/Delete/insert/save 的正式事件代理路径；hsweb-framework 的 `SyncTreeCrudRegressionTest`、`ReactiveTreeCrudCoverageTest` 验证 insert/save/delete 的实体事件和事务链路。本修复基于 `4.2`，坐标为 `org.hswebframework:hsweb-easy-orm-rdb:4.2.2-SNAPSHOT`；交付时须先合入并发布可消费的 easy-orm 依赖，再发布 hsweb-framework 及下游 components。修复后的上游 snapshot 尚未正式发布，干净 CI 须先发布或从该上游源码正式构建依赖，不能依赖开发机的本地安装结果。
 
+## 按条件批量更新并返回结果
+
+`ReactiveRepository.updateReturning(candidates, mutation, identity, returning, limit)` 在调用方事务内按范围和顺序更新候选，返回实际写入的行。候选条件和排序由 `QueryParam` 提供。只支持首页，分页时以页大小和 `limit` 的较小值为准。仅使用 `limit` 时可通过 `Query.of().noPaging()` 构造条件。每次订阅独立执行 `select_before`（操作名 `updateReturning`），等待同步与异步过滤完成后才限量。它复用原生条件批量更新或逐行条件更新，不触发实体逐行修改事件。仓储装饰器需按写权限注入条件。直接执行底层 `ConditionalUpdateReturningRequest` 时由调用方提供完整的范围条件。
+
 ## 聚合计数
+
+`ReactiveQuery.aggregate(query -> ...)` 用于单结果聚合。回调接收已绑定实体表、应用查询条件的 `QueryOperator`，可返回查询结果或带绑定参数的 `SqlRequest` 以组成子查询。每次订阅独立执行 `select_before` 和异步过滤，操作名为 `aggregate`。实体投影、排序、分页和结果增强不参与聚合。查询显式要求锁定时，沿用表的锁定聚合能力。
 
 内置 `count` 函数默认生成 `count(列)`。查询方可通过 `SelectColumn.option("countRows", true)` 显式请求行数计数；表元数据确认目标列非空时生成 `count(*)`，此时 `countRows` 优先于 `distinct`、`arg` 等选项，其他情况沿用原有生成逻辑。调用方需确保关联查询不会将目标列扩展为 NULL。自定义 `count` 函数仍按其自身实现处理该选项；旧版本不识别 `countRows` 时继续按原有选项生成 SQL。实际性能取决于索引和执行计划。
 

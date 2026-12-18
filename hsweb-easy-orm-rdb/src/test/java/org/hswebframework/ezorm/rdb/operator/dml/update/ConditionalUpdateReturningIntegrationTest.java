@@ -54,10 +54,10 @@ public class ConditionalUpdateReturningIntegrationTest {
         var connection = provider.getConnection();
         var other = provider.getConnection();
         try (var statement = connection.createStatement(); var competitor = other.createStatement()) {
-            statement.execute("create table ez_update_rows (row_id varchar(10) primary key, priority_code varchar(10))");
-            statement.execute("insert into ez_update_rows values ('a','y')");
-            statement.execute("insert into ez_update_rows values ('b','z')");
-            statement.execute("insert into ez_update_rows values ('c','x')");
+            statement.execute("create table ez_update_rows (row_id varchar(10) primary key, priority_code varchar(10), first_code varchar(10))");
+            statement.execute("insert into ez_update_rows values ('a','y',null)");
+            statement.execute("insert into ez_update_rows values ('b','z','kept')");
+            statement.execute("insert into ez_update_rows values ('c','x',null)");
             connection.setAutoCommit(false);
             other.setAutoCommit(false);
 
@@ -71,20 +71,18 @@ public class ConditionalUpdateReturningIntegrationTest {
             var table = schema.newTable("ez_update_rows");
             column(table, "row_id", "id", true);
             column(table, "priority_code", "priority", false);
+            column(table, "first_code", "firstCode", false);
             var query = new QueryOperatorParameter();
             query.getOrderBy().add(SortOrder.desc("priority"));
-            var mutation = new UpdateOperatorParameter();
-            mutation.getWhere().add(Term.of("priority", "in", List.of("x", "y", "z")));
-            var update = new UpdateColumn();
-            update.setColumn("priority");
-            update.setValue("done");
-            mutation.getColumns().add(update);
-            var request = new ConditionalUpdateReturningRequest(table, query, mutation,
-                List.of("id"), List.of("id", "priority"), 2);
+            var update = new BuildParameterUpdateOperator();
+            update.set("priority", "done").setIfNull("firstCode", "new");
+            update.getParameter().getWhere().add(Term.of("priority", "in", List.of("x", "y", "z")));
+            var request = new ConditionalUpdateReturningRequest(table, query, update.getParameter(),
+                List.of("id"), List.of("id", "priority", "firstCode"), 2);
             var batch = table.findFeatureNow(ReactiveConditionalUpdateReturning.ID).execute(request);
-            var a = Map.of("id", "a", "priority", "done");
-            var b = Map.of("id", "b", "priority", "done");
-            var c = Map.of("id", "c", "priority", "done");
+            var a = Map.of("id", "a", "priority", "done", "firstCode", "new");
+            var b = Map.of("id", "b", "priority", "done", "firstCode", "kept");
+            var c = Map.of("id", "c", "priority", "done", "firstCode", "new");
             assertEquals(List.of(b, a), batch.block());
             assertEquals(List.of(c), batch.block());
             assertTrue(batch.block().isEmpty());

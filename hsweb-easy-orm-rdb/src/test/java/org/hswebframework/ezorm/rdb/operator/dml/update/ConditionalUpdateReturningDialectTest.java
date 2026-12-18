@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.operator.dml.update;
 
+import org.hswebframework.ezorm.core.ValueCodec;
 import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.rdb.TestJdbcReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
@@ -11,6 +12,7 @@ import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.DefaultUpdateSqlBuilder;
 import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
@@ -36,6 +38,36 @@ import java.util.Map;
 import static org.junit.Assert.*;
 
 public class ConditionalUpdateReturningDialectTest {
+
+    @Test
+    public void expressionsResolveAliasesAndEncodeOncePerPhysicalColumn() {
+        var schema = new MysqlSchemaMetadata("sample");
+        var db = new RDBDatabaseMetadata(Dialect.MYSQL);
+        db.addSchema(schema);
+        db.setCurrentSchema(schema);
+        var table = schema.newTable("SAMPLE");
+        column(table, "DISPLAY_NAME", "displayName", false);
+        var name = table.getColumnNow("displayName");
+        name.setValueCodec(new ValueCodec<Object, Object>() {
+            @Override public Object encode(Object value) { return "encoded/" + value; }
+            @Override public Object decode(Object value) { return value; }
+        });
+
+        var update = new BuildParameterUpdateOperator();
+        update.setIfNull("displayName", "a").set("DISPLAY_NAME", "other");
+        var builder = DefaultUpdateSqlBuilder.of(table);
+        var assignment = builder.assignments(update.getParameter()).toRequest();
+        assertArrayEquals(new Object[]{"encoded/a"}, assignment.getParameters());
+        assertEquals(1, assignment.getSql().chars().filter(c -> c == '=').count());
+        assertTrue(assignment.getSql().contains("COALESCE"));
+
+        var reversed = new BuildParameterUpdateOperator();
+        reversed.set("DISPLAY_NAME", "a").setIfNull("displayName", "other");
+        var plain = builder.assignments(reversed.getParameter()).toRequest();
+        assertArrayEquals(new Object[]{"encoded/a"}, plain.getParameters());
+        assertFalse(plain.getSql().contains("COALESCE"));
+    }
+
     @Test
     public void readsLongTextBeforeReturningRowsToTheCaller() throws Exception {
         var row = Map.<String, Object>of("ezc0", new javax.sql.rowset.serial.SerialClob("first".toCharArray()),

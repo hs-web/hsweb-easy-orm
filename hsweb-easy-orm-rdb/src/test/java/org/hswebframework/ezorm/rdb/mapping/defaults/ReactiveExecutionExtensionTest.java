@@ -5,6 +5,7 @@ import org.hswebframework.ezorm.core.param.Sort;
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.events.ContextKey;
 import org.hswebframework.ezorm.rdb.events.EventListener;
+import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrappers;
 import org.hswebframework.ezorm.rdb.mapping.EntityColumnMapping;
 import org.hswebframework.ezorm.rdb.mapping.MappingFeatureType;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionContext;
@@ -22,8 +23,16 @@ import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.function.SimpleFunctionFragmentBuilder;
+import org.hswebframework.ezorm.rdb.operator.dml.query.NativeSelectColumn;
+import org.hswebframework.ezorm.rdb.operator.dml.query.Selects;
 import org.hswebframework.ezorm.rdb.operator.dml.query.SortOrder;
+import org.hswebframework.ezorm.rdb.operator.dml.update.BuildParameterUpdateOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.update.ExecutableUpdateOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
 import org.hswebframework.ezorm.rdb.supports.h2.H2R2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
 import org.junit.After;
@@ -37,6 +46,7 @@ import reactor.test.StepVerifier;
 import reactor.util.context.ContextView;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -103,6 +113,101 @@ public class ReactiveExecutionExtensionTest {
         assertNull(repository.createQuery().where("id", "absent").fetchOne().block());
         assertEquals(2, nativeCompletions.get());
         assertEquals(0, nativeCancellations.get());
+    }
+
+    @Test
+    public void composedAggregatesPrepareIndependentlyPerSubscription() {
+        var executions = new ArrayList<ReactiveQueryResultContext>();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.select_before) return;
+            var state = event.get(MappingContextKeys.reactiveQueryResultContext).orElseThrow();
+            assertEquals("aggregate", state.getOperation());
+            assertSame(table, state.getTableMetadata());
+            assertSame(state.getColumnMapping(), event.get(MappingContextKeys.columnMapping).orElseThrow());
+            assertTrue(event.get(MappingContextKeys.dml).isPresent());
+            executions.add(state);
+            event.get(MappingContextKeys.reactiveResultHolder).orElseThrow().before(
+                Mono.deferContextual(ctx -> Mono.fromRunnable(() -> {
+                    assertTrue(ctx.hasKey(Logger.class));
+                    state.getQueryParam().and("id", "eq", ctx.get("visibleId"));
+                })));
+        });
+        var outer = repository.createQuery().select("name").orderBy(SortOrder.desc("id")).paging(2, 1);
+        var inner = repository.createQuery().where("name", "two");
+        var result = outer.aggregate(query -> inner
+            .aggregate(sub -> Mono.just(sub.select(Selects.count1().as("total")).getSql()))
+            .flatMap(sql -> query.select(Selects.max("id").as("visible"))
+                .select(NativeSelectColumn.of("(" + sql.getSql() + ")", sql.getParameters()).alias("matches"))
+                .fetch(ResultWrappers.lowerCase(ResultWrappers.map())).reactive().single()));
+
+        assertTrue(executions.isEmpty());
+        nativeCompletions.set(0);
+        var first = result.contextWrite(ctx -> ctx.put("visibleId", "1")).block();
+        var second = result.contextWrite(ctx -> ctx.put("visibleId", "2")).block();
+        assertEquals("1", first.get("visible"));
+        assertEquals(0, ((Number) first.get("matches")).intValue());
+        assertEquals("2", second.get("visible"));
+        assertEquals(1, ((Number) second.get("matches")).intValue());
+        assertEquals(2, nativeCompletions.get());
+        assertEquals(4, executions.stream().distinct().count());
+        assertTrue(outer.getParam().getTerms().isEmpty());
+        assertEquals(1, inner.getParam().getTerms().size());
+    }
+
+    @Test
+    public void returningAppliesSubscriberScopeBeforeOrderingAndLimit() {
+        var cancelled = new AtomicBoolean();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.select_before) return;
+            var state = event.get(MappingContextKeys.reactiveQueryResultContext).orElseThrow();
+            assertEquals("updateReturning", state.getOperation());
+            event.get(MappingContextKeys.reactiveResultHolder).orElseThrow().before(Mono.deferContextual(ctx -> {
+                assertTrue(ctx.hasKey(Logger.class));
+                if (!ctx.hasKey("visibleId")) return Mono.error(new IllegalStateException("no scope"));
+                String id = ctx.get("visibleId");
+                if (id.equals("wait")) return Mono.<Void>never().doOnCancel(() -> cancelled.set(true));
+                assertEquals("desc", state.getQueryParam().getSorts().get(0).getOrder());
+                state.getQueryParam().getSorts().get(0).asc();
+                state.getQueryParam().and("id", "gte", id);
+                return Mono.empty();
+            }));
+        });
+        var candidates = new QueryParam();
+        candidates.orderBy("id").desc();
+        var update = new BuildParameterUpdateOperator();
+        update.set("name", "claimed");
+        var result = repository.updateReturning(candidates, update.getParameter(), List.of("id"), List.of("id", "name"), 1);
+        nativeCompletions.set(0);
+        StepVerifier.create(result).expectErrorMessage("no scope").verify();
+        assertTrue(result.contextWrite(ctx -> ctx.put("visibleId", "wait")).toFuture().cancel(true));
+        assertTrue(cancelled.get());
+        assertEquals(0, nativeCompletions.get());
+        for (String id : List.of("1", "2")) {
+            assertEquals(List.of(Map.of("id", id, "name", "claimed")),
+                         result.contextWrite(ctx -> ctx.put("visibleId", id)).block());
+        }
+        assertTrue(candidates.getTerms().isEmpty());
+        assertEquals("desc", candidates.getSorts().get(0).getOrder());
+    }
+
+    @Test
+    public void failedOrCancelledPreparationDoesNotRunAggregate() {
+        var failure = new IllegalStateException("scope");
+        var cancelled = new AtomicBoolean();
+        var calls = new AtomicInteger();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type == MappingEventTypes.select_before) {
+                event.get(MappingContextKeys.reactiveResultHolder).orElseThrow().before(
+                    calls.getAndIncrement() == 0 ? Mono.error(failure) :
+                        Mono.<Void>never().doOnCancel(() -> cancelled.set(true)));
+            }
+        });
+        var result = repository.createQuery().aggregate(query -> Mono.error(new AssertionError("executed")));
+        StepVerifier.create(result).expectErrorMatches(error -> error == failure).verify();
+        // 等待订阅进入异步过滤后再取消，避免在订阅过滤器之前就取消。
+        var pending = result.toFuture();
+        assertTrue(pending.cancel(true));
+        assertTrue(cancelled.get());
     }
 
     @Test
@@ -327,6 +432,181 @@ public class ReactiveExecutionExtensionTest {
         });
         StepVerifier.create(repository.createQuery().fetch(), 1).expectNextCount(1).thenCancel().verify();
         assertTrue(cancelled.get());
+    }
+
+    @Test
+    public void suppliedOperatorAndExecutionHookKeepTheirScopeWithOrWithoutListeners() {
+        for (boolean listen : List.of(false, true)) {
+            if (listen) table.addFeature((EventListener) (type, event) -> {});
+            var operator = new BuildParameterUpdateOperator() {
+                @Override
+                public UpdateOperator copy() {
+                    throw new AssertionError("a mapping listener must not require a copyable operator");
+                }
+
+                @Override
+                public UpdateResultOperator execute() {
+                    return copyTo(ExecutableUpdateOperator.of(table)).execute();
+                }
+            };
+            var calls = new AtomicInteger();
+            var update = new DefaultReactiveUpdate<TestEntity>(table, operator, repository.mapping, ctx -> ctx) {
+                @Override
+                protected UpdateResultOperator doExecute() {
+                    calls.incrementAndGet();
+                    and("name", "eq", "two");
+                    return super.doExecute();
+                }
+            };
+            assertEquals(Integer.valueOf(0), update.set("name", "denied").where("id", "1").execute().block());
+            assertEquals(1, calls.get());
+            assertEquals("one", repository.findById("1").block().getName());
+        }
+    }
+
+    @Test
+    public void subscriptionAndPreparationPreserveExplicitAssignmentOrder() {
+        var sql = new ArrayList<String>();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type == MappingEventTypes.update_before) {
+                event.get(MappingContextKeys.updateColumnInstance).orElseThrow().put("name", "prepared");
+                var operator = event.get(MappingContextKeys.update).orElseThrow();
+                event.get(MappingContextKeys.reactiveResultHolder).orElseThrow()
+                    .invoke(Mono.fromRunnable(() -> sql.add(operator.getSql().getSql().toLowerCase())));
+            }
+        });
+        var update = repository.createUpdate()
+            .set("state", (byte) 1)
+            .set("createTime", NativeSql.of("case when name = 'one' then null else create_time end"))
+            .set("name", "input")
+            .setIfNull("state", (byte) 2)
+            .where("id", "1").execute();
+        assertEquals(Integer.valueOf(1), update.block());
+        assertEquals(Integer.valueOf(1), update.block());
+        assertEquals(2, sql.size());
+        assertEquals(sql.get(0), sql.get(1));
+        String statement = sql.get(0);
+        assertTrue(statement, statement.indexOf("create_time") < statement.indexOf("name"));
+        assertTrue(statement, statement.lastIndexOf("name") < statement.indexOf("state"));
+        assertEquals("prepared", repository.findById("1").block().getName());
+    }
+
+    @Test
+    public void laterAssignmentsOverrideEntityRefreshAcrossSubscriptions() {
+        table.addFeature((EventListener) (type, event) -> {});
+        var patch = entity(null, "input");
+        patch.setCreateTime(new Date(1000));
+        patch.setState((byte) 1);
+        var update = repository.createUpdate().set(patch)
+            .set("name", NativeSql.of("upper(name)"))
+            .setNull("create_time").set("state", (byte) 2)
+            .where("id", "1").execute();
+        for (int i = 0; i < 2; i++) {
+            assertEquals(Integer.valueOf(1), update.block());
+            var stored = repository.findById("1").block();
+            assertEquals("ONE", stored.getName());
+            assertNull(stored.getCreateTime());
+            assertEquals(Byte.valueOf((byte) 2), stored.getState());
+        }
+    }
+
+    @Test
+    public void preparedFieldsUseOneColumnAndRetainIndependentEntityChanges() {
+        var submitted = entity(null, "input");
+        submitted.setCreateTime(new Date(1000));
+        var prepared = new Date(2000);
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.update_before) return;
+            var columns = event.get(MappingContextKeys.updateColumnInstance).orElseThrow();
+            columns.put("createTime", prepared);
+            assertEquals(prepared, columns.get("create_time"));
+            assertFalse(columns.containsKey("createTime"));
+            submitted.setName("from-entity");
+        });
+        assertEquals(Integer.valueOf(1), repository.createUpdate().set(submitted).where("id", "1").execute().block());
+        TestEntity stored = repository.findById("1").block();
+        assertEquals("from-entity", stored.getName());
+        assertEquals(prepared.getTime(), stored.getCreateTime().getTime());
+    }
+
+    @Test
+    public void updatePreparationAndSqlAreIsolatedPerSubscription() {
+        var calls = new AtomicInteger();
+        var callbacks = new AtomicInteger();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.update_before) return;
+            var editable = event.get(MappingContextKeys.updateColumnInstance).orElseThrow();
+            event.get(MappingContextKeys.reactiveResultHolder).orElseThrow().before(Mono.deferContextual(ctx -> {
+                assertEquals("input", editable.get("name"));
+                editable.put("name", ctx.get("name"));
+                calls.incrementAndGet();
+                return Mono.empty();
+            }));
+        });
+        var update = repository.createUpdate().set("name", "input").setIfNull("createTime", new Date())
+            .where("id", "1").onExecute((source, result) -> result.doOnNext(count -> callbacks.incrementAndGet()))
+            .execute();
+        for (String value : List.of("first", "second")) {
+            assertEquals(Integer.valueOf(1), update.contextWrite(ctx -> ctx.put("name", value)).block());
+            assertEquals(value, repository.findById("1").block().getName());
+        }
+        assertEquals(2, calls.get());
+        assertEquals(2, callbacks.get());
+    }
+
+    @Test
+    public void excludedAliasesKeepTheirPreviousValue() {
+        var calls = new AtomicInteger();
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.update_before) return;
+            var submitted = event.get(MappingContextKeys.submittedValues).orElseThrow();
+            assertTrue(submitted.containsKey("create_time"));
+            var rules = event.get(ContextKey.<Map<String, java.util.function.UnaryOperator<Object>>>of(
+                MappingContextKeys.UPDATE_EXPRESSIONS)).orElseThrow();
+            assertNull(rules.get("create_time").apply(null));
+            var editable = event.get(MappingContextKeys.updateColumnInstance).orElseThrow();
+            assertEquals(Map.of("name", "changed"), editable);
+            editable.put("createTime", new Date());
+            calls.incrementAndGet();
+        });
+        repository.createUpdate().set("name", "changed").setIfNull(TestEntity::getCreateTime, new Date())
+            .excludes(TestEntity::getCreateTime).where("id", "1").execute().block();
+        repository.createUpdate().set("name", "changed").set("createTime", new Date())
+            .excludes("create_time").where("id", "2").execute().block();
+        assertEquals(2, calls.get());
+        for (String id : List.of("1", "2")) {
+            var row = repository.findById(id).block();
+            assertEquals("changed", row.getName());
+            assertNull(row.getCreateTime());
+        }
+    }
+
+    @Test
+    public void editableColumnsDoNotExposeOrReplaceAtomicAssignments() {
+        var calls = new AtomicInteger();
+        table.addFeature(new ReactiveCrudExecutionInterceptor() {
+            @Override
+            public <R> Mono<R> intercept(ReactiveCrudExecutionContext context, Supplier<Mono<R>> proceed) {
+                if (context.getOperation() == ReactiveCrudExecutionContext.Operation.UPDATE) {
+                    assertTrue(context.getChangedValues().values().stream().anyMatch(UpdateAssignments.IfNull.class::isInstance));
+                }
+                return proceed.get();
+            }
+        });
+        table.addFeature((EventListener) (type, event) -> {
+            if (type != MappingEventTypes.update_before) return;
+            var editable = event.get(MappingContextKeys.updateColumnInstance).orElseThrow();
+            assertFalse(editable.values().stream().anyMatch(UpdateAssignments.Expression.class::isInstance));
+            // 旧监听器会把实体字段回填到这里。原子赋值必须继续以数据库中的旧值计算。
+            editable.put("name", "overwritten");
+            calls.incrementAndGet();
+        });
+        var update = repository.createUpdate().set("name", "initial").setIfNull("name", "default")
+            .where("id", "1").execute();
+        assertEquals(Integer.valueOf(1), update.block());
+        assertEquals(Integer.valueOf(1), update.block());
+        assertEquals(2, calls.get());
+        assertEquals("one", repository.findById("1").block().getName());
     }
 
     @Test

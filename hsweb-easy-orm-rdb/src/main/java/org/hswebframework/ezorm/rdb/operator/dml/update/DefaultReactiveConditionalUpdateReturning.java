@@ -62,6 +62,14 @@ public class DefaultReactiveConditionalUpdateReturning implements ReactiveCondit
         if (request.mutation().getColumns().isEmpty()) throw new IllegalArgumentException("No update columns");
         for (var column : request.returning()) table.getColumnNow(column);
         var query = projection(table, request.identity());
+        if (source.getContext() != null && !source.getContext().isEmpty()) {
+            var context = new LinkedHashMap<>(source.getContext());
+            context.put(QueryOperatorParameter.STRICT_TERM_KEY, true);
+            query.setContext(context);
+        }
+        if (source.getTableBindings() != null) {
+            query.setTableBindings(query.getTableBindings().merge(source.getTableBindings()));
+        }
         addConditions(request, query.getWhere());
         for (var order : source.getOrderBy()) {
             if (order.getFunction() != null) throw new IllegalArgumentException("Only column ordering is supported");

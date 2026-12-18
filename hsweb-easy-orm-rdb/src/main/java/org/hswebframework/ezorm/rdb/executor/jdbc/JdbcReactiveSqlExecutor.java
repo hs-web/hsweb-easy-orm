@@ -1,6 +1,7 @@
 package org.hswebframework.ezorm.rdb.executor.jdbc;
 
 import lombok.extern.slf4j.Slf4j;
+import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrapper;
@@ -39,6 +40,18 @@ public abstract class JdbcReactiveSqlExecutor extends JdbcSqlExecutor implements
             .subscribeOn(Schedulers.boundedElastic())
             // 下游切换为parallel线程池,弹性线程池数据不可控，在虚拟线程等场景下，可能影响下游基于ThreadLocal等场景的缓存性能。
             .publishOn(Schedulers.parallel());
+    }
+
+    @Override
+    public Mono<TransactionIsolation> transactionIsolation() {
+        return doInConnection(connection -> Mono.fromCallable(() -> switch (connection.getTransactionIsolation()) {
+            case Connection.TRANSACTION_READ_COMMITTED -> TransactionIsolation.READ_COMMITTED;
+            case Connection.TRANSACTION_REPEATABLE_READ -> TransactionIsolation.REPEATABLE_READ;
+            case Connection.TRANSACTION_SERIALIZABLE -> TransactionIsolation.SERIALIZABLE;
+            case Connection.TRANSACTION_READ_UNCOMMITTED -> TransactionIsolation.READ_UNCOMMITTED;
+            case Connection.TRANSACTION_NONE -> TransactionIsolation.NONE;
+            default -> TransactionIsolation.UNKNOWN;
+        })).as(this::wrapOperator).singleOrEmpty();
     }
 
     @Override

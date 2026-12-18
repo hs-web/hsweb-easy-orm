@@ -1,6 +1,8 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
+import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.TestSyncSqlExecutor;
+import org.hswebframework.ezorm.rdb.TestJdbcReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.mapping.*;
 import org.hswebframework.ezorm.rdb.mapping.jpa.JpaEntityTableMetadataParser;
@@ -12,6 +14,7 @@ import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.ddl.TableDDLResultOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.JoinType;
+import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2R2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
@@ -22,12 +25,60 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.test.StepVerifier;
 
+import java.sql.Connection;
 import java.util.Date;
 import java.util.List;
 
 public class DefaultReactiveRepositoryTest {
 
     private ReactiveRepository<TestEntity, String> reactiveRepository;
+
+    @Test
+    public void isolationIsReadFromTheBoundConnectionOnEverySubscription() throws Exception {
+        var provider = new H2ConnectionProvider();
+        try (var connection = provider.getConnection()) {
+            var isolation = new TestJdbcReactiveSqlExecutor(provider).transactionIsolation();
+            connection.setTransactionIsolation(Connection.TRANSACTION_READ_COMMITTED);
+            StepVerifier.create(isolation).expectNext(TransactionIsolation.READ_COMMITTED).verifyComplete();
+            connection.setTransactionIsolation(Connection.TRANSACTION_REPEATABLE_READ);
+            StepVerifier.create(isolation).expectNext(TransactionIsolation.REPEATABLE_READ).verifyComplete();
+        }
+    }
+
+    @Test
+    public void currentReadDoesNotImplyLockingAggregate() {
+        reactiveRepository.getTableMetadata().addFeature(new LockingRead() {
+            @Override
+            public boolean requiresLockingRead(TransactionIsolation isolation) {
+                Assert.assertEquals(TransactionIsolation.READ_COMMITTED, isolation);
+                return true;
+            }
+        });
+
+        StepVerifier.create(reactiveRepository.requiresLockingRead())
+                    .expectNext(true)
+                    .verifyComplete();
+        StepVerifier.create(reactiveRepository.createQuery().countForUpdate())
+                    .expectError(UnsupportedOperationException.class)
+                    .verify();
+        StepVerifier.create(reactiveRepository.createQuery().forUpdate().aggregate(query -> Mono.just(1)))
+                    .expectError(UnsupportedOperationException.class)
+                    .verify();
+        StepVerifier.create(reactiveRepository.createQuery().countLong())
+                    .expectNextCount(1)
+                    .verifyComplete();
+    }
+
+    @Test
+    public void transactionReadVisibility() {
+        Assert.assertEquals("entity_test", reactiveRepository.getTableMetadata().getName());
+        StepVerifier.create(reactiveRepository.requiresLockingRead())
+                    .expectNext(false)
+                    .verifyComplete();
+        StepVerifier.create(reactiveRepository.createQuery().countForUpdate())
+                    .expectError(UnsupportedOperationException.class)
+                    .verify();
+    }
 
     @Before
     public void init() {
@@ -105,6 +156,31 @@ public class DefaultReactiveRepositoryTest {
         Assert.assertEquals(Integer.valueOf(100), reactiveRepository.insertBatch(Mono.just(list)).block());
     }
 
+
+    @Test
+    public void conditionalAssignmentSurvivesReactiveExecutionAndExclusions() {
+        var entity = new TestEntity();
+        entity.setId("reactive-assignments");
+        entity.setState((byte) 1);
+        var update = reactiveRepository.createUpdate()
+                                       .setIfNull(TestEntity::getName, "first")
+                                       .increment(TestEntity::getState, 1)
+                                       .where(entity::getId);
+        StepVerifier.create(reactiveRepository.insert(Mono.just(entity))
+                          .then(update.execute())
+                          .then(reactiveRepository.createUpdate()
+                                .setIfNull("name", "later")
+                                .increment("state", 10)
+                                .excludes(TestEntity::getState)
+                                .where(entity::getId)
+                                .execute())
+                          .then(reactiveRepository.findById(Mono.just(entity.getId()))))
+                    .assertNext(row -> {
+                        Assert.assertEquals("first", row.getName());
+                        Assert.assertEquals(Byte.valueOf((byte) 2), row.getState());
+                    })
+                    .verifyComplete();
+    }
 
     @Test
     public void testCrudReactive() {

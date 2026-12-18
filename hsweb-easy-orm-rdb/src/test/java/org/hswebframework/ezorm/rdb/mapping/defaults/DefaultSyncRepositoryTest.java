@@ -84,6 +84,48 @@ public class DefaultSyncRepositoryTest {
     }
 
     @Test
+    public void explicitColumnsAndEntityFollowAssignmentOrder() {
+        var entity = new TestEntity();
+        entity.setId("sync-order");
+        entity.setName("initial");
+        entity.setCreateTime(new Date(1000));
+        repository.save(entity);
+
+        repository.createUpdate().set(entity).set("name", "explicit")
+                  .setNull(TestEntity::getCreateTime).where(entity::getId).execute();
+        var updated = repository.findById(entity.getId()).orElseThrow();
+        Assert.assertEquals("explicit", updated.getName());
+        Assert.assertNull(updated.getCreateTime());
+
+        repository.createUpdate().set("name", "first").set(entity).where(entity::getId).execute();
+        Assert.assertEquals("initial", repository.findById(entity.getId()).orElseThrow().getName());
+    }
+
+    @Test
+    public void conditionalAssignmentAndIncrementUseTheMappedColumn() {
+        var entity = new TestEntity();
+        entity.setId("sync-assignments");
+        entity.setState((byte) 1);
+        repository.save(entity);
+
+        var first = new Date(1700000000000L);
+        repository.createUpdate()
+                  .setIfNull(TestEntity::getCreateTime, first)
+                  .increment(TestEntity::getState, 2)
+                  .where(entity::getId)
+                  .execute();
+        repository.createUpdate()
+                  .setIfNull("create_time", new Date(1800000000000L))
+                  .increment("state", -1)
+                  .where(entity::getId)
+                  .execute();
+
+        var updated = repository.findById(entity.getId()).orElseThrow();
+        Assert.assertEquals(first, updated.getCreateTime());
+        Assert.assertEquals(Byte.valueOf((byte) 2), updated.getState());
+    }
+
+    @Test
     public void testCrud() {
         TestEntity entity = new TestEntity();
         entity.setId("test");
