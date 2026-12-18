@@ -2,10 +2,13 @@ package org.hswebframework.ezorm.rdb.operator.dml.query;
 
 import org.hswebframework.ezorm.core.FeatureId;
 import org.hswebframework.ezorm.core.meta.Feature;
+import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.ezorm.rdb.metadata.RDBFeatureType;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.util.Arrays;
 import java.util.List;
 
 /**
@@ -16,6 +19,41 @@ import java.util.List;
 public interface ReactiveKeyLock extends Feature {
 
     FeatureId<ReactiveKeyLock> ID = FeatureId.of("reactiveKeyLock");
+
+    /**
+     * 在当前事务内获取全部键。原生实现使用完整键，否则按低 16 位锁定专用表的整数主键 id。
+     * 锁表须预置 0 至 65535 的所有行。获取不完整或失败时，调用方须回滚事务。
+     */
+    static Mono<Void> acquire(ReactiveRepository<?, Integer> slots, long... keys) {
+        if (keys.length == 0) {
+            return Mono.error(new IllegalArgumentException("Lock keys must not be empty"));
+        }
+        return Mono.defer(() -> {
+            var table = slots.getTableMetadata();
+            var feature = table.findFeature(ID);
+            // 按最终的物理键排序去重，原生锁执行失败时不能切换到行锁。
+            long mask = feature.isPresent() ? -1L : 0xffffL;
+            var ids = Arrays.stream(keys).map(key -> key & mask).distinct().sorted().boxed().toList();
+            var acquired = feature.isPresent() ? feature.get().acquire(table, ids) : lockRows(slots, ids);
+            return acquired.filter(count -> count == ids.size())
+                           .switchIfEmpty(Mono.error(() -> new IllegalStateException("Incomplete key lock acquisition")))
+                           .then();
+        });
+    }
+
+    private static Mono<Integer> lockRows(ReactiveRepository<?, Integer> slots, List<Long> ids) {
+        return Flux.fromIterable(ids)
+                   .map(Long::intValue)
+                   .buffer(500)
+                   .concatMap(batch -> slots.createQuery()
+                                            .select("id")
+                                            .in("id", batch)
+                                            .orderBy(SortOrder.asc("id"))
+                                            .forUpdate()
+                                            .fetch())
+                   .count()
+                   .map(Math::toIntExact);
+    }
 
     @Override
     default String getId() {
