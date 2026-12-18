@@ -9,7 +9,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.List;
 
-final class PostgresqlKeyLock implements ReactiveKeyLock {
+public final class PostgresqlKeyLock implements ReactiveKeyLock {
 
     private static final String SQL = """
         select count(*) as acquired from (

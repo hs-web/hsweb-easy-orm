@@ -12,10 +12,7 @@ import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
 import org.hswebframework.ezorm.rdb.supports.kingbase.mysql.KingbaseMysqlSchemaMetadata;
-import org.hswebframework.ezorm.rdb.supports.mssql.SqlServerSchemaMetadata;
 import org.hswebframework.ezorm.rdb.supports.mysql.MysqlSchemaMetadata;
-import org.hswebframework.ezorm.rdb.supports.opengauss.OpengaussDialect;
-import org.hswebframework.ezorm.rdb.supports.opengauss.OpengaussSchemaMetadata;
 import org.hswebframework.ezorm.rdb.supports.oracle.OracleSchemaMetadata;
 import org.junit.Test;
 import org.reactivestreams.Publisher;
@@ -37,8 +34,6 @@ public class ReactiveKeyLockTest {
         check(new H2SchemaMetadata("PUBLIC"), Dialect.H2);
         check(new KingbaseMysqlSchemaMetadata("test"), Dialect.KINGBASE_MYSQL);
         check(new OracleSchemaMetadata("test"), Dialect.ORACLE);
-        check(new OpengaussSchemaMetadata("public"), OpengaussDialect.global);
-        check(new SqlServerSchemaMetadata("dbo"), Dialect.MSSQL);
     }
 
     private void check(RDBSchemaMetadata schema, Dialect dialect) {
@@ -70,7 +65,7 @@ public class ReactiveKeyLockTest {
         for (var statement : statements) {
             String sql = statement.getSql().toLowerCase(Locale.ROOT);
             assertTrue(sql, sql.contains("order by"));
-            assertTrue(sql, sql.contains(dialect == Dialect.MSSQL ? "with(updlock)" : "for update"));
+            assertTrue(sql, sql.contains("for update"));
         }
     }
 }

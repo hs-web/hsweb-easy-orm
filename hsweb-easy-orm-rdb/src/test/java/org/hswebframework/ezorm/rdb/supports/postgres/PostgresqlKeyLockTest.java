@@ -1,12 +1,12 @@
 package org.hswebframework.ezorm.rdb.supports.postgres;
 
-import io.r2dbc.spi.Connection;
 import org.hswebframework.ezorm.rdb.R2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.TestReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.SqlRequests;
 import org.hswebframework.ezorm.rdb.executor.wrapper.ResultWrappers;
+import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.operator.dml.query.ReactiveKeyLock;
-import org.hswebframework.ezorm.rdb.supports.mysql.MysqlSchemaMetadata;
+import org.hswebframework.ezorm.rdb.supports.opengauss.OpengaussR2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.opengauss.OpengaussSchemaMetadata;
 import org.junit.Test;
 import reactor.core.publisher.Mono;
@@ -19,29 +19,21 @@ import static org.junit.Assert.*;
 public class PostgresqlKeyLockTest {
 
     @Test
-    public void onlyAdvertiseNativeLocksWhereSupported() {
-        assertTrue(new MysqlSchemaMetadata("test").findFeature(ReactiveKeyLock.ID).isEmpty());
-        assertTrue(new OpengaussSchemaMetadata("test").findFeature(ReactiveKeyLock.ID).isEmpty());
+    public void holdFullWidthKeysUntilCommitOrRollback() {
+        check(new PostgresqlSchemaMetadata("public"), new PostgresqlR2dbcConnectionProvider());
     }
 
     @Test
-    public void holdFullWidthKeysUntilCommitOrRollback() {
-        var provider = new PostgresqlR2dbcConnectionProvider();
+    public void openGaussUsesTheSameTransactionLocks() {
+        check(new OpengaussSchemaMetadata("public"), new OpengaussR2dbcConnectionProvider());
+    }
+
+    private void check(RDBSchemaMetadata schema, R2dbcConnectionProvider provider) {
         var other = new TestReactiveSqlExecutor(provider);
         var owner = provider.getConnection().block();
         try {
-            var table = new PostgresqlSchemaMetadata("public").newTable("locks");
-            table.addFeature(new TestReactiveSqlExecutor(new R2dbcConnectionProvider() {
-                @Override
-                public Mono<Connection> getConnection() {
-                    return Mono.just(owner);
-                }
-
-                @Override
-                public Mono<Void> releaseConnection(Connection connection) {
-                    return Mono.empty();
-                }
-            }));
+            var table = schema.newTable("locks");
+            table.addFeature(new TestReactiveSqlExecutor(R2dbcConnectionProvider.borrowed(owner)));
             var lock = table.findFeatureNow(ReactiveKeyLock.ID);
             var ids = List.of(Long.MIN_VALUE, -1L, 0L, 1L << 40, Long.MAX_VALUE);
             Mono.from(owner.beginTransaction()).block();
