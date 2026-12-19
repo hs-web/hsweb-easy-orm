@@ -15,7 +15,7 @@ public class OpengaussSchemaMetadata extends RDBSchemaMetadata {
         super(name);
         addFeature(new PostgresqlPaginator());
         addFeature(new PostgresqlLockingRead());
-        addFeature(new PostgresqlKeyLock());
+        addFeature(PostgresqlKeyLock.DATABASE_TIMEOUT);
         addFeature(new PostgresqlConditionalUpdateReturning());
         addFeature(PostgresqlDropIndexSqlBuilder.INSTANCE);
         addFeature(new PostgresqlAlterTableSqlBuilder());
