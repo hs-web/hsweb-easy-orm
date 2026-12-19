@@ -24,11 +24,8 @@ class DefaultUpdateResultOperator implements UpdateResultOperator {
 
     @Override
     public Mono<Integer> reactive() {
-        return Mono.defer(() -> table
-                .findFeatureNow(ReactiveSqlExecutor.ID)
-                .update(Mono.fromSupplier(sql))
-                .onErrorMap(err -> ExceptionUtils.translation(table, err))
-        );
+        return Mono.defer(() -> table.findFeatureNow(ReactiveSqlExecutor.ID).update(sql.get()))
+                   .onErrorMap(err -> ExceptionUtils.translation(table, err));
     }
 
 }

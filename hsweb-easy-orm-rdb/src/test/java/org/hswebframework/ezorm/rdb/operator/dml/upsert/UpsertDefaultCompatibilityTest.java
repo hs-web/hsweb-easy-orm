@@ -32,6 +32,38 @@ import static org.junit.Assert.*;
 /** Uses only legacy APIs so the same test can also run against the pre-feature baseline. */
 public class UpsertDefaultCompatibilityTest {
     @Test
+    public void nativeUpsertDispatchesOneRequestPerSubscription() {
+        for (var schema : List.of(new PostgresqlSchemaMetadata("public"), new OpengaussSchemaMetadata("public"),
+                                  new MysqlSchemaMetadata("ezorm"), new KingbaseMysqlSchemaMetadata("ezorm"),
+                                  new OracleSchemaMetadata("PUBLIC"), new SqlServerSchemaMetadata("dbo"))) {
+            var database = new RDBDatabaseMetadata(schema.getDialect());
+            database.addSchema(schema);
+            database.setCurrentSchema(schema);
+            var table = schema.newTable("native_upsert");
+            var id = column("id", JDBCType.VARCHAR, String.class);
+            id.setPrimaryKey(true);
+            table.addColumn(id);
+            table.addColumn(column("payload", JDBCType.VARCHAR, String.class));
+            schema.addTable(table);
+            var requests = new ArrayList<SqlRequest>();
+            table.addFeature(new Reactive(new Trace(false)) {
+                @Override
+                public Mono<Integer> update(SqlRequest request) {
+                    requests.add(request);
+                    return Mono.just(2);
+                }
+            });
+            var save = DefaultUpsertOperator.of(table).columns("id", "payload")
+                .values("a", "one").values("b", "two").execute().reactive();
+            assertTrue(requests.isEmpty());
+            assertEquals(2, save.block().getTotal());
+            assertEquals(2, save.block().getTotal());
+            assertEquals(schema.getDialect().toString(), 2, requests.size());
+            assertNotSame(requests.get(0), requests.get(1));
+        }
+    }
+
+    @Test
     public void legacyRoutesResultsAndErrorsMatchBetweenSyncAndReactive() {
         for (String dialect : List.of("postgres", "opengauss", "oracle", "mssql", "mysql", "kingbase", "h2")) {
             for (String scenario : List.of("plain", "nulls", "where", "composite", "composite-nulls", "ignore",

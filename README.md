@@ -7,6 +7,10 @@
 
 # 场景
 
+## 响应式更新
+
+普通响应式更新和只生成一个请求的原生 UPSERT 在每次订阅时生成请求并调用 `ReactiveSqlExecutor.update(SqlRequest)`。只实现流式入口的执行器继续使用接口默认委托。具体事务策略由执行器决定。
+
 ## 有限条件更新与返回值
 
 `hsweb-easy-orm-rdb` 的 `ReactiveConditionalUpdateReturning` 负责在调用方事务中有序、限量选择候选，按条件更新并返回成功行。通过 `table.findFeatureNow(ReactiveConditionalUpdateReturning.ID)` 获取实现。使用 `ConditionalUpdateReturningRequest` 指定单表条件、排序、包含完整主键的标识列、修改和返回列。标识列不可修改。返回值按请求列名映射，保持修改前的候选顺序。调用方负责事务、业务身份、租约和重试。

@@ -121,7 +121,7 @@ public class MysqlBatchUpsertOperator implements SaveOrUpdateOperator {
         public Mono<SaveResult> reactive() {
             return Mono
                     .fromSupplier(sqlRequest)
-                    .as(table.findFeatureNow(ReactiveSqlExecutor.ID)::update)
+                    .flatMap(table.findFeatureNow(ReactiveSqlExecutor.ID)::update)
                     .map(i -> SaveResult.of(0, total))
                     .as(ExceptionUtils.translation(table));
         }
