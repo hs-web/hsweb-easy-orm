@@ -20,6 +20,7 @@ public class PostgresqlSchemaMetadata extends RDBSchemaMetadata {
         super(name);
         addFeature(new PostgresqlPaginator());
         addFeature(new PostgresqlLockingRead());
+        addFeature(new PostgresqlKeyLock());
         addFeature(new PostgresqlConditionalUpdateReturning());
         addFeature(PostgresqlDropIndexSqlBuilder.INSTANCE);
         addFeature(new PostgresqlAlterTableSqlBuilder());

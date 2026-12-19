@@ -33,6 +33,18 @@
 
 `UpdateAssignments.Expression.apply(current)` 可按每行旧值推算更新事件中的预期值。仅当列为空时 `IfNull` 使用新值，`Increment` 对数值按十进制相加，空值仍为空。事件处理器应保留提交的表达式，不能用预期值替换 SQL 中的原子更新。并发修改、数据库转换或触发器可能影响实际结果。
 
+## 响应式事务键锁
+
+`ReactiveKeyLock.acquire(slots, keys)` 在当前事务内锁定一组非空的 64 位键。传入同库的整数主键仓储和全部键。按订阅查找原生 Feature，按实际锁标识排序去重，确认全部获取后才完成。调用方须在同一事务连接中继续操作，失败时回滚。锁由最外层事务提交或回滚释放。
+
+- PostgreSQL 和 openGauss 使用一条查询按序获取事务级 advisory lock，保留完整有符号 64 位。该锁在数据库内共享，与双整数锁和行锁互不排斥。
+  - PostgreSQL 整批共用当前 `lock_timeout`，零值（无限等待）按 5 秒处理。仅在竞争时临时设置剩余等待时间，获取后恢复原值。已有 `statement_timeout` 仍生效。取消订阅后，回滚可能需等待当前查询返回。
+  - openGauss 直接调用 `pg_advisory_xact_lock(bigint)`，沿用数据库的等待策略。
+- SQL Server 将全部有符号键绑定为一个参数，在同一批次内按序调用 `sys.sp_getapplock`。资源名为 `easyorm:key:` 加十进制键，使用当前数据库的 public 主体和事务级排他锁。整批共用当前会话的 `LOCK_TIMEOUT`，负值（无限等待）按 5 秒处理，零或剩余时间耗尽时只尝试立即获取，不改写会话设置。过程返回负数即停止，未获取全部键时调用方必须回滚事务。取消订阅后，回滚可能需等待当前批次返回。
+- MySQL、H2、Oracle 和 Kingbase MySQL 模式沿用锁表。未注册原生 Feature 时取低 16 位，通过仓储的 `forUpdate()` 每批最多锁定 500 行。专用锁表须预置整数主键 `id` 为 0 至 65535 的所有行，不能过滤或改写查询结果。缺行会失败。
+
+所有写入方须统一键映射和锁协议。原生加锁失败不会切换到锁表。已使用锁表的 openGauss 或 SQL Server 部署须先暂停相关写入，排空旧事务并统一升级后再恢复，混用两种锁无法互斥。
+
 ## 事务中的写前读取
 
 业务已按同一资源串行写入时，可用 `ReactiveRepository.requiresLockingRead()` 判断当前事务是否需要锁定读取。检查本身不加锁，也不启动事务。执行器从同一事务连接读取隔离级别并转换为 `TransactionIsolation`。JDBC 明确不支持事务时返回 `NONE`，未识别的厂商级别返回 `UNKNOWN`。
