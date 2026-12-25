@@ -70,6 +70,38 @@ public class DefaultReactiveRepositoryTest {
     }
 
     @Test
+    public void databaseClockReadsEpochMillisOnEachSubscription() throws Exception {
+        Mono<Long> clock = reactiveRepository.databaseTimeMillis();
+        long before = System.currentTimeMillis();
+        long first = clock.block();
+        Thread.sleep(30);
+        long second = clock.block();
+        Assert.assertTrue(before <= first && first < second && second <= System.currentTimeMillis());
+    }
+
+    @Test
+    public void databaseClockAdvancesWithinTransactionRegardlessOfSessionZone() throws Exception {
+        try (Connection connection = new H2ConnectionProvider().getConnection();
+             var statement = connection.createStatement()) {
+            statement.execute("set time zone '+08:00'");
+            connection.setAutoCommit(false);
+            long before;
+            try (var start = statement.executeQuery("select current_timestamp")) {
+                Assert.assertTrue(start.next());
+                before = start.getTimestamp(1).getTime();
+            }
+            Thread.sleep(50);
+            try (var rows = statement.executeQuery(Dialect.H2.currentTimeMillisSql())) {
+                Assert.assertTrue(rows.next());
+                long now = rows.getLong(1);
+                Assert.assertTrue(before < now && now <= System.currentTimeMillis());
+                Assert.assertFalse(rows.next());
+            }
+            connection.rollback();
+        }
+    }
+
+    @Test
     public void transactionReadVisibility() {
         Assert.assertEquals("entity_test", reactiveRepository.getTableMetadata().getName());
         StepVerifier.create(reactiveRepository.requiresLockingRead())

@@ -7,6 +7,12 @@
 
 # 场景
 
+## 数据库时间
+
+`ReactiveRepository.databaseTimeMillis()` 在每次订阅时从当前仓储的数据库获取 Unix 毫秒，适用于跨节点比较有效期。需要等待行锁时，在取得锁后再订阅。它不提供单调时钟，也不保证查询与随后的更新原子执行。
+
+方言通过 `Dialect.currentTimeMillisSql()` 返回一行一列整数，取当前语句的时间。PostgreSQL 使用实时时间，MySQL 使用 UTC，H2 2.x 读取当前会话的语句开始时间。SQL Server 需要支持 `DATEDIFF_BIG`，Oracle 使用 UTC 系统时间。未适配的方言和无效结果直接报错，不回退到 JVM 时间。
+
 ## 响应式更新
 
 普通响应式更新和只生成一个请求的原生 UPSERT 在每次订阅时生成请求并调用 `ReactiveSqlExecutor.update(SqlRequest)`。只实现流式入口的执行器继续使用接口默认委托。具体事务策略由执行器决定。

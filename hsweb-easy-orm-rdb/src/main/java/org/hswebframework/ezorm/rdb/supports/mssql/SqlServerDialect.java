@@ -17,6 +17,11 @@ import java.sql.JDBCType;
  */
 public class SqlServerDialect extends DefaultDialect {
 
+    @Override
+    public String currentTimeMillisSql() {
+        return "select datediff_big(millisecond, cast('1970-01-01' as datetime2), sysutcdatetime()) as db_now";
+    }
+
 
     public SqlServerDialect() {
         super();

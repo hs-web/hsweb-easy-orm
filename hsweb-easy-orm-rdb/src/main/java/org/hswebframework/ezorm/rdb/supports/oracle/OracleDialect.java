@@ -15,6 +15,13 @@ import java.util.Arrays;
 import java.util.Collections;
 
 public class OracleDialect extends DefaultDialect {
+
+    @Override
+    public String currentTimeMillisSql() {
+        return "select (trunc(ts) - date '1970-01-01') * 86400000 + extract(hour from ts) * 3600000"
+            + " + extract(minute from ts) * 60000 + floor(extract(second from ts) * 1000) as db_now"
+            + " from (select sys_extract_utc(systimestamp) ts from dual)";
+    }
     public OracleDialect() {
         super();
         addDataTypeBuilder(JDBCType.CHAR, (meta) -> StringUtils.concat("char(", meta.getLength(), ")"));

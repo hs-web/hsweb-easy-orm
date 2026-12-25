@@ -12,6 +12,7 @@ import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +30,27 @@ public interface ReactiveRepository<T, K> {
     /** 获取当前仓储绑定的表。延迟到执行时访问，以兼容动态映射和代理。 */
     default RDBTableMetadata getTableMetadata() {
         throw new UnsupportedOperationException("Repository does not expose table metadata");
+    }
+
+    /**
+     * 从当前仓储所绑定的数据库读取 Unix 毫秒。每次订阅重新取时，包括同一事务内等待行锁之后。
+     */
+    default Mono<Long> databaseTimeMillis() {
+        return Mono.defer(() -> {
+            RDBTableMetadata table = getTableMetadata();
+            String sql = table.getDialect().currentTimeMillisSql();
+            return table.findFeatureNow(ReactiveSqlExecutor.ID)
+                        .select(sql)
+                        .single()
+                        .map(row -> {
+                            if (row.size() != 1 || !(row.values().iterator().next() instanceof Number value)) {
+                                throw new IllegalStateException("Expected a single numeric database timestamp");
+                            }
+                            if (value instanceof Long millis) return millis;
+                            if (value instanceof BigDecimal decimal) return decimal.longValueExact();
+                            return new BigDecimal(value.toString()).longValueExact();
+                        });
+        });
     }
 
     /**

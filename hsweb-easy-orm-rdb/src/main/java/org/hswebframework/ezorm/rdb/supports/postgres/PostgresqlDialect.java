@@ -27,6 +27,11 @@ import java.util.StringJoiner;
 public class PostgresqlDialect extends DefaultDialect {
 
     @Override
+    public String currentTimeMillisSql() {
+        return "select floor(extract(epoch from clock_timestamp()) * 1000) as db_now";
+    }
+
+    @Override
     protected String buildExactStringType(String dataType) {
         // The deterministic database collation preserves exact equality and existing join indexes.
         return dataType;
