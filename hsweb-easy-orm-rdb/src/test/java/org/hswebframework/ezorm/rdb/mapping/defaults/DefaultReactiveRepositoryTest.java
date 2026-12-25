@@ -246,4 +246,30 @@ public class DefaultReactiveRepositoryTest {
 
 
     }
+    @Test
+    public void batchUpdatesOnlyMatchedRowsAndSubmittedColumns() {
+        for (String id : java.util.List.of("batch-a", "batch-b", "batch-c")) {
+            TestEntity row = new TestEntity();
+            row.setId(id);
+            row.setName("initial");
+            row.setState((byte) 1);
+            reactiveRepository.insert(row).block();
+        }
+        TestEntity first = new TestEntity();
+        first.setName("one's");
+        TestEntity second = new TestEntity();
+        second.setName("two");
+        TestEntity third = new TestEntity();
+        third.setState((byte) 2);
+        var changes = java.util.Map.of("batch-a", first, "batch-b", second,
+                                       "batch-c", third, "absent", first);
+        int count = reactiveRepository.updateBatchById(changes).block();
+        Assert.assertEquals(3, count);
+        Assert.assertEquals("one's", reactiveRepository.findById("batch-a").block().getName());
+        Assert.assertEquals("two", reactiveRepository.findById("batch-b").block().getName());
+        Assert.assertEquals(Byte.valueOf((byte) 1), reactiveRepository.findById("batch-b").block().getState());
+        Assert.assertEquals("initial", reactiveRepository.findById("batch-c").block().getName());
+        Assert.assertEquals(Byte.valueOf((byte) 2), reactiveRepository.findById("batch-c").block().getState());
+        Assert.assertNull(reactiveRepository.findById("absent").block());
+    }
 }

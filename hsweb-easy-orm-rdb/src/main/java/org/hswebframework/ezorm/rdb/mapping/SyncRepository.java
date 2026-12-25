@@ -29,6 +29,18 @@ public interface SyncRepository<T, K> {
 
     int updateById(K id, T data);
 
+    /**
+     * 按主键批量更新非空属性。不插入缺失行，返回实际更新数，由调用方管理事务。
+     * 默认委托原单行入口，支持自定义仓储。
+     */
+    default int updateBatchById(Map<K, T> patches) {
+        int count = 0;
+        for (var entry : patches.entrySet()) {
+            count = Math.addExact(count, updateById(entry.getKey(), entry.getValue()));
+        }
+        return count;
+    }
+
     void insert(T data);
 
     int insertBatch(Collection<T> batch);

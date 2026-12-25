@@ -186,6 +186,16 @@ public interface ReactiveRepository<T, K> {
     Mono<Integer> updateById(K id, Mono<T> data);
 
     /**
+     * 按主键批量更新非空属性。不插入缺失行，返回实际更新数，由调用方管理事务。
+     * 默认委托原单行入口，支持自定义仓储。
+     */
+    default Mono<Integer> updateBatchById(Map<K, T> patches) {
+        return Flux.fromIterable(patches.entrySet())
+            .concatMap(entry -> updateById(entry.getKey(), entry.getValue()))
+            .reduce(0, Math::addExact);
+    }
+
+    /**
      * 根据数据流新增数据
      *
      * @param data 数据流

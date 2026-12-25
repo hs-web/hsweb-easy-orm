@@ -25,6 +25,9 @@ public interface MappingContextKeys {
 
     ContextKey<Map<String,Object>> updateColumnInstance = ContextKey.of("updateColumnInstance");
 
+    /** 批量更新时通过旧行获取对应赋值，类型为 {@code Function<Object, Map<String, Object>>}。 */
+    String BATCH_UPDATE_VALUES = "batchUpdateValues";
+
     /** 只读列的事件值计算规则，按物理列名索引。排除列保留旧值，原子列按旧值计算。 */
     String UPDATE_EXPRESSIONS = "updateExpressions";
 

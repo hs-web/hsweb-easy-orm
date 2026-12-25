@@ -61,6 +61,17 @@ public class DefaultSyncRepository<E, K> extends DefaultRepository<E> implements
     }
 
     @Override
+    public int updateBatchById(Map<K, E> patches) {
+        return ContextHolder.doInContext(context, () -> {
+            int count = 0;
+            for (var batch : BatchUpdate.groups(this, patches)) {
+                count = Math.addExact(count, batch.executeBatch().sync());
+            }
+            return count;
+        });
+    }
+
+    @Override
     public int updateById(K id, E data) {
         if (id == null || data == null) {
             return 0;
