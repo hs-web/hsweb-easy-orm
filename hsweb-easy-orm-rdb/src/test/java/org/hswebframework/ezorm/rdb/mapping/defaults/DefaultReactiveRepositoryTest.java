@@ -15,6 +15,7 @@ import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.ddl.TableDDLResultOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.JoinType;
 import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
+import org.hswebframework.ezorm.rdb.operator.dml.query.ReactiveDatabaseTime;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2R2dbcConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
@@ -67,6 +68,30 @@ public class DefaultReactiveRepositoryTest {
         StepVerifier.create(reactiveRepository.createQuery().countLong())
                     .expectNextCount(1)
                     .verifyComplete();
+    }
+
+    @Test
+    public void databaseClockReadsEpochMillisOnEachSubscription() throws Exception {
+        Mono<Long> clock = ReactiveDatabaseTime.currentTimeMillis(reactiveRepository);
+        long before = System.currentTimeMillis();
+        long first = clock.block();
+        Thread.sleep(30);
+        long second = clock.block();
+        Assert.assertTrue(before <= first && first < second && second <= System.currentTimeMillis());
+    }
+
+    @Test
+    public void resolvesDatabaseClockOnSubscriptionAndRejectsInvalidTime() {
+        Mono<Long> clock = ReactiveDatabaseTime.currentTimeMillis(reactiveRepository);
+        var table = reactiveRepository.getTableMetadata();
+        table.addFeature((ReactiveDatabaseTime) executor -> Mono.just(42L));
+        StepVerifier.create(clock).expectNext(42L).verifyComplete();
+        table.addFeature(ReactiveDatabaseTime.sql("select current_timestamp as db_now"));
+        StepVerifier.create(clock).expectError(IllegalStateException.class).verify();
+        table.addFeature(ReactiveDatabaseTime.sql("select 1.5 as db_now"));
+        StepVerifier.create(clock).expectError(ArithmeticException.class).verify();
+        table.addFeature((ReactiveDatabaseTime) executor -> Mono.empty());
+        StepVerifier.create(clock).expectError(java.util.NoSuchElementException.class).verify();
     }
 
     @Test

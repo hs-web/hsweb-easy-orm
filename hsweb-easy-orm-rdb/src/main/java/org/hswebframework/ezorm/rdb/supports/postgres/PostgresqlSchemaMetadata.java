@@ -7,6 +7,7 @@ import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.ValueCodecFactory;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.dml.query.ReactiveDatabaseTime;
 import org.hswebframework.ezorm.rdb.supports.json.JsonValueFunctionFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.CompositeExceptionTranslation;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NotFillOrNullFragmentBuilder;
@@ -16,8 +17,12 @@ import java.util.Optional;
 
 public class PostgresqlSchemaMetadata extends RDBSchemaMetadata {
 
+    public static final ReactiveDatabaseTime DATABASE_TIME = ReactiveDatabaseTime.sql(
+        "select floor(extract(epoch from clock_timestamp()) * 1000) as db_now");
+
     public PostgresqlSchemaMetadata(String name) {
         super(name);
+        addFeature(DATABASE_TIME);
         addFeature(new PostgresqlPaginator());
         addFeature(new PostgresqlLockingRead());
         addFeature(new PostgresqlKeyLock());

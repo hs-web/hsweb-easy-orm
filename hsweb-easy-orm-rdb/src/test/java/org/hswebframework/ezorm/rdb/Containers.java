@@ -3,6 +3,7 @@ package org.hswebframework.ezorm.rdb;
 import lombok.SneakyThrows;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
+import org.testcontainers.containers.wait.strategy.WaitStrategy;
 import org.testcontainers.utility.DockerImageName;
 import org.testcontainers.utility.MountableFile;
 
@@ -28,8 +29,13 @@ public class Containers {
                 .withEnv("POSTGRES_DB", "ezorm")
                 .withCommand("postgres", "-c", "max_connections=500")
                 .withExposedPorts(5432)
-                .waitingFor(Wait.forLogMessage(".*database system is ready to accept connections.*\n", 2)
-                                .withStartupTimeout(Duration.ofMinutes(2)));
+                .waitingFor(postgresReady(5432));
+    }
+
+    // 初始化期间可能仅开放本地套接字，正式服务也可能先监听端口再开始接受连接。
+    private static WaitStrategy postgresReady(int port) {
+        return Wait.forSuccessfulCommand("pg_isready -q -h 127.0.0.1 -p " + port + " -U postgres -d ezorm")
+                   .withStartupTimeout(Duration.ofMinutes(2));
     }
 
     @SneakyThrows
@@ -44,7 +50,7 @@ public class Containers {
                 MountableFile.forClasspathResource("sql/init-vector.sql"),
                 "/docker-entrypoint-initdb.d/init-vector.sql"
             )
-            .waitingFor(Wait.forListeningPort());
+            .waitingFor(postgresReady(5433));
     }
 
     public static GenericContainer<?> newOracle() {

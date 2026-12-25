@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.dml.query.ReactiveDatabaseTime;
 import org.hswebframework.ezorm.rdb.operator.CompositeExceptionTranslation;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.insert.BatchInsertSqlBuilder;
 import org.hswebframework.ezorm.rdb.supports.mysql.MysqlR2DBCExceptionTranslation;
@@ -14,6 +15,10 @@ public class H2SchemaMetadata extends RDBSchemaMetadata {
 
     public H2SchemaMetadata(String name) {
         super(name);
+        // H2 默认模式的 CURRENT_TIMESTAMP 固定在事务内，取当前会话的语句开始时间。
+        addFeature(ReactiveDatabaseTime.sql(
+            "select floor(extract(epoch from executing_statement_start) * 1000) as db_now"
+                + " from information_schema.sessions where session_id = session_id()"));
         addFeature(new H2CreateTableSqlBuilder());
         addFeature(new H2AlterTableSqlBuilder());
         addFeature(new H2Paginator());

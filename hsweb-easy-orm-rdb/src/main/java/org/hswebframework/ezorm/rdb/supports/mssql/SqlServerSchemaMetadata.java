@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.dml.query.ReactiveDatabaseTime;
 import org.hswebframework.ezorm.rdb.supports.json.JsonValueFunctionFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.function.SimpleFunctionFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NotFillOrNullFragmentBuilder;
@@ -12,6 +13,8 @@ public class SqlServerSchemaMetadata extends RDBSchemaMetadata {
 
     public SqlServerSchemaMetadata(String name) {
         super(name);
+        addFeature(ReactiveDatabaseTime.sql(
+            "select datediff_big(millisecond, cast('1970-01-01' as datetime2), sysutcdatetime()) as db_now"));
         addFeature(new SqlServerCreateTableSqlBuilder());
         addFeature(new SqlServerAlterTableSqlBuilder());
         addFeature(new SqlServer2012Paginator());

@@ -7,7 +7,13 @@
 
 # 场景
 
-## 响应式更新
+## 数据库时间
+
+`ReactiveDatabaseTime.currentTimeMillis(repository)` 每次订阅时从仓储绑定的表、Schema 或数据库查找时钟 Feature，使用当前执行器读取 Unix 毫秒。在等待行锁的操作中，应在取得锁后再取时。它不保证单调性，读取时间和修改数据仍需调用方保证并发安全。
+
+PostgreSQL、openGauss、MySQL、H2 2.x、SQL Server 2016 及以上、Oracle 的 Schema 提供对应实现。通用 Schema 可用 `addFeature` 注册或覆盖。选择 Dialect 不会自动启用时钟。时钟应返回本次语句的时间，不能沿用事务起点，也不能将无时区日期按 JVM 时区转换。缺少能力时明确失败。
+
+## 响应式更新## 响应式更新
 
 普通响应式更新和只生成一个请求的原生 UPSERT 在每次订阅时生成请求并调用 `ReactiveSqlExecutor.update(SqlRequest)`。只实现流式入口的执行器继续使用接口默认委托。具体事务策略由执行器决定。
 
