@@ -17,9 +17,11 @@ import org.hswebframework.ezorm.rdb.supports.oracle.OracleSchemaMetadata;
 import org.junit.Test;
 import org.reactivestreams.Publisher;
 import reactor.core.publisher.Flux;
+import reactor.core.publisher.Mono;
 
 import java.sql.JDBCType;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.stream.IntStream;
 import java.util.stream.LongStream;
@@ -27,6 +29,26 @@ import java.util.stream.LongStream;
 import static org.junit.Assert.*;
 
 public class ReactiveKeyLockTest {
+
+    @Test
+    public void nativeKeysDoNotRequireAnExistingTable() {
+        var metadata = new RDBSchemaMetadata("test").newTable("pending");
+        var requests = new ArrayList<List<Long>>();
+        ReactiveKeyLock lock = (table, ids) -> {
+            assertSame(metadata, table);
+            requests.add(ids);
+            return Mono.just(ids.size());
+        };
+        var acquired = lock.acquireNative(metadata, 65536, 0, -1, 65536);
+        assertTrue(requests.isEmpty());
+        acquired.block();
+        assertEquals(List.of(List.of(-1L, 0L, 65536L)), requests);
+        assertThrows(IllegalArgumentException.class, () -> lock.acquireNative(metadata).block());
+        ReactiveKeyLock partial = (table, ids) -> Mono.just(1);
+        assertThrows(IllegalStateException.class, () -> partial.acquireNative(metadata, 1, 2).block());
+        ReactiveKeyLock missing = (table, ids) -> Mono.empty();
+        assertThrows(IllegalStateException.class, () -> missing.acquireNative(metadata, 1).block());
+    }
 
     @Test
     public void lockSortedDistinctSlotsWithDialectSyntaxAndRejectMissingRows() {

@@ -10,6 +10,7 @@ import reactor.core.publisher.Mono;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.function.Function;
 
 /**
  * 数据库原生的事务级排他键锁。调用方负责在同一事务连接上获取锁和执行业务，
@@ -25,20 +26,33 @@ public interface ReactiveKeyLock extends Feature {
      * 锁表须预置 0 至 65535 的所有行。获取不完整或失败时，调用方须回滚事务。
      */
     static Mono<Void> acquire(ReactiveRepository<?, Integer> slots, long... keys) {
-        if (keys.length == 0) {
-            return Mono.error(new IllegalArgumentException("Lock keys must not be empty"));
-        }
         return Mono.defer(() -> {
             var table = slots.getTableMetadata();
             var feature = table.findFeature(ID);
-            // 按最终的物理键排序去重，原生锁执行失败时不能切换到行锁。
-            long mask = feature.isPresent() ? -1L : 0xffffL;
-            var ids = Arrays.stream(keys).map(key -> key & mask).distinct().sorted().boxed().toList();
-            var acquired = feature.isPresent() ? feature.get().acquire(table, ids) : lockRows(slots, ids);
-            return acquired.filter(count -> count == ids.size())
-                           .switchIfEmpty(Mono.error(() -> new IllegalStateException("Incomplete key lock acquisition")))
-                           .then();
+            return feature.isPresent()
+                ? feature.get().acquireNative(table, keys)
+                : acquireSorted(keys, 0xffffL, ids -> lockRows(slots, ids));
         });
+    }
+
+    /**
+     * 使用当前原生实现，不要求锁表或目标表已存在。表元数据只用于查找同一事务的执行器。
+     * 获取失败时调用方必须回滚，不能切换到行锁。
+     */
+    default Mono<Void> acquireNative(RDBTableMetadata table, long... keys) {
+        return Mono.defer(() -> acquireSorted(keys, -1L, ids -> acquire(table, ids)));
+    }
+
+    private static Mono<Void> acquireSorted(long[] keys, long mask, Function<List<Long>, Mono<Integer>> lock) {
+        if (keys.length == 0) {
+            return Mono.error(new IllegalArgumentException("Lock keys must not be empty"));
+        }
+        // 按最终的物理键排序去重。
+        var ids = Arrays.stream(keys).map(key -> key & mask).distinct().sorted().boxed().toList();
+        return lock.apply(ids)
+                   .filter(count -> count == ids.size())
+                   .switchIfEmpty(Mono.error(() -> new IllegalStateException("Incomplete key lock acquisition")))
+                   .then();
     }
 
     private static Mono<Integer> lockRows(ReactiveRepository<?, Integer> slots, List<Long> ids) {

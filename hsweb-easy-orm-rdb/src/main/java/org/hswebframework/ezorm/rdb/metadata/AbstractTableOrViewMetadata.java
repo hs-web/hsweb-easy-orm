@@ -107,6 +107,20 @@ public abstract class AbstractTableOrViewMetadata implements TableOrViewMetadata
         return fullName;
     }
 
+    /** 与 DDL 使用的名称一致。目录返回的实际名称不再折叠，也不按限定名拆分。 */
+    public String catalogName() {
+        if (realName != null) {
+            return realName;
+        }
+        Dialect dialect = getDialect();
+        String start = dialect.getQuoteStart();
+        String end = dialect.getQuoteEnd();
+        if (name.startsWith(start) && name.endsWith(end)) {
+            return name.substring(start.length(), name.length() - end.length()).replace(end + end, end);
+        }
+        return dialect.foldIdentifier(name);
+    }
+
     public String getRealName() {
         return realName == null ? name : realName;
     }

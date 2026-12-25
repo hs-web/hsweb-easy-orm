@@ -18,6 +18,7 @@ import org.hswebframework.ezorm.rdb.supports.postgres.PostgresqlDialect;
 import org.hswebframework.ezorm.core.utils.StringUtils;
 
 import java.sql.SQLType;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.List;
 
@@ -49,6 +50,11 @@ public interface Dialect extends Feature {
     String clearQuote(String string);
 
     boolean isColumnToUpperCase();
+
+    /** 未引用的单个 SQL 标识符在数据库目录中的名称。 */
+    default String foldIdentifier(String name) {
+        return isColumnToUpperCase() ? name.toUpperCase(Locale.ROOT) : name;
+    }
 
     Optional<SQLType> convertSqlType(Class<?> type);
 
