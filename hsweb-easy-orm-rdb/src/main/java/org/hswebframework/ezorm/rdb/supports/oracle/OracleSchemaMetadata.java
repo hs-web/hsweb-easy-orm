@@ -4,12 +4,16 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.dml.query.ReactiveDatabaseTime;
 import org.hswebframework.ezorm.rdb.supports.json.JsonValueFunctionFragmentBuilder;
 
 public class OracleSchemaMetadata extends RDBSchemaMetadata {
 
     public OracleSchemaMetadata(String name) {
         super(name);
+        addFeature(ReactiveDatabaseTime.sql(
+            "select (trunc(ts, 'MI') - date '1970-01-01') * 86400000 + floor(extract(second from ts) * 1000) as db_now"
+                + " from (select sys_extract_utc(systimestamp) ts from dual)"));
         addFeature(new OraclePaginator());
         addFeature(new OracleConditionalUpdateReturning());
 

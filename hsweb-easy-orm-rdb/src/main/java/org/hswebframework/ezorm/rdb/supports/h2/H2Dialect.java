@@ -10,13 +10,6 @@ import org.hswebframework.ezorm.rdb.supports.json.JsonType;
 import java.sql.JDBCType;
 
 public class H2Dialect extends DefaultDialect {
-
-    @Override
-    public String currentTimeMillisSql() {
-        // CURRENT_TIMESTAMP 在部分兼容模式下固定为事务开始时间。只读取本会话的语句时间。
-        return "select floor(extract(epoch from executing_statement_start) * 1000) as db_now"
-            + " from information_schema.sessions where session_id = session_id()";
-    }
     @Override
     protected String buildExactStringType(String dataType) {
         return dataType;

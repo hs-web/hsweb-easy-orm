@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.dml.query.ReactiveDatabaseTime;
 import org.hswebframework.ezorm.rdb.operator.dml.update.LockingConditionalUpdateReturning;
 import org.hswebframework.ezorm.rdb.supports.json.JsonValueFunctionFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.CompositeExceptionTranslation;
@@ -13,6 +14,8 @@ public class MysqlSchemaMetadata extends RDBSchemaMetadata {
 
     public MysqlSchemaMetadata(String name) {
         super(name);
+        addFeature(ReactiveDatabaseTime.sql(
+            "select timestampdiff(microsecond, '1970-01-01 00:00:00', utc_timestamp(3)) div 1000 as db_now"));
 
         addFeature(new MysqlCreateTableSqlBuilder());
         addFeature(new MysqlAlterTableSqlBuilder());

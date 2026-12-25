@@ -34,14 +34,6 @@ import java.util.List;
  */
 public interface Dialect extends Feature {
 
-    /**
-     * 查询数据库当前 Unix 毫秒的单行单列 SQL。时间以本次语句为准，不能使用事务开始时间。
-     * 未实现的方言明确拒绝，不能以客户端时钟或无时区的日期代替。
-     */
-    default String currentTimeMillisSql() {
-        throw new UnsupportedOperationException("Database clock is not supported by " + getClass().getName());
-    }
-
     @Override
     default RDBFeatureType getType() {
         return RDBFeatureType.dialect;

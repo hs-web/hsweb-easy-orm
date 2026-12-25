@@ -13,6 +13,7 @@ public class OpengaussSchemaMetadata extends RDBSchemaMetadata {
 
     public OpengaussSchemaMetadata(String name) {
         super(name);
+        addFeature(PostgresqlSchemaMetadata.DATABASE_TIME);
         addFeature(new PostgresqlPaginator());
         addFeature(new PostgresqlLockingRead());
         addFeature(PostgresqlKeyLock.DATABASE_TIMEOUT);
