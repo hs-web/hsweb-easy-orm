@@ -21,7 +21,7 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
     protected abstract SqlRequest buildJoined(BatchUpdateOperator batch, Set<Object> ids);
 
     /** 只有完整的主键等值连接能替代 IN。事件新增的条件、赋值或局部列必须保留。 */
-    private boolean canJoin(BatchUpdateOperator batch, Set<Object> ids) {
+    protected boolean canJoin(BatchUpdateOperator batch, Set<Object> ids) {
         var parameter = batch.getParameter();
         if (!parameter.getColumns().isEmpty() || parameter.getWhere().size() != 1) return false;
         var term = parameter.getWhere().get(0);
@@ -38,6 +38,26 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
         for (var column : batch.getColumns().keySet()) {
             if (index > 0) sql.add(SqlFragments.COMMA);
             sql.addSql(prefix + column.getQuoteName(), "= v.c" + index++);
+        }
+        return sql;
+    }
+
+    /** 用 SELECT 生成派生表，只有首行需要列别名。Oracle 每行需要 FROM DUAL。 */
+    protected SqlFragments unionAll(BatchUpdateOperator batch, Set<Object> ids, SqlFragments from) {
+        var sql = new BatchSqlFragments();
+        boolean first = true;
+        for (var id : ids) {
+            if (!first) sql.addSql("UNION ALL");
+            sql.addSql("SELECT").addValue(SqlFragments.encodeValue(batch.getKey(), id));
+            if (first) sql.addSql("AS k");
+            int index = 0;
+            for (var entry : batch.getColumns().entrySet()) {
+                sql.add(SqlFragments.COMMA)
+                   .addValue(SqlFragments.encodeValue(entry.getKey(), entry.getValue().get(id)));
+                if (first) sql.addSql("AS c" + index++);
+            }
+            sql.add(from);
+            first = false;
         }
         return sql;
     }

@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.core.param.TermType;
 import org.hswebframework.ezorm.rdb.ConnectionProvider;
 import org.hswebframework.ezorm.rdb.TestSyncSqlExecutor;
+import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
@@ -23,6 +24,7 @@ import org.hswebframework.ezorm.rdb.supports.postgres.PostgresqlConnectionProvid
 import org.hswebframework.ezorm.rdb.supports.postgres.PostgresqlSchemaMetadata;
 import org.junit.Test;
 
+import java.sql.JDBCType;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -58,18 +60,38 @@ public class BatchUpdateSqlBuilderTest {
     }
 
     @Test
-    public void portableDialects() throws Exception {
+    public void portableDialect() throws Exception {
         verify(new H2ConnectionProvider(), new H2SchemaMetadata("PUBLIC"), Dialect.H2, "CASE");
-        verify(h2("Oracle"), new OracleSchemaMetadata("PUBLIC"), Dialect.ORACLE, "CASE");
-        verify(h2("MySQL"), new KingbaseMysqlSchemaMetadata("PUBLIC"), Dialect.KINGBASE_MYSQL, "CASE");
     }
 
-    private H2ConnectionProvider h2(String mode) throws Exception {
-        var provider = new H2ConnectionProvider();
-        try (var sql = provider.getConnection().createStatement()) {
-            sql.execute("SET MODE " + mode);
-        }
-        return provider;
+    @Test
+    public void nativeDialectSelectionAndFallback() {
+        var oracle = update(new OracleSchemaMetadata("SYSTEM"), Dialect.ORACLE);
+        String merge = oracle.getSql().getSql();
+        assertTrue(merge.contains("FROM DUAL UNION ALL SELECT"));
+        assertTrue(merge.contains("WHEN MATCHED THEN UPDATE"));
+        assertFalse(merge.contains("INSERT"));
+        oracle.getTable().getColumn("note").orElseThrow().setType(JdbcDataType.of(JDBCType.CLOB, String.class));
+        assertTrue(oracle.getSql().getSql().contains("CASE"));
+
+        var kingbase = update(new KingbaseMysqlSchemaMetadata("public"), Dialect.KINGBASE_MYSQL);
+        assertTrue(kingbase.getSql().getSql().contains("AS t JOIN"));
+        kingbase.where(Term.of("note", TermType.eq, "one"));
+        assertTrue(kingbase.getSql().getSql().contains("CASE"));
+    }
+
+    private BatchUpdateOperator update(RDBSchemaMetadata schema, Dialect dialect) {
+        var database = new RDBDatabaseMetadata(dialect);
+        database.addSchema(schema);
+        database.setCurrentSchema(schema);
+        var table = schema.newTable("ez_batch_update");
+        column(table, "row_id", "id", true);
+        column(table, "note", "note", false);
+        var batch = new BatchUpdateOperator(table, table.getColumn("row_id").orElseThrow());
+        batch.addRow("a", Map.of("note", "one"));
+        batch.addRow("b", Map.of("note", "two"));
+        batch.where(Term.of("row_id", TermType.in, List.of("a", "b")));
+        return batch;
     }
 
     @Test

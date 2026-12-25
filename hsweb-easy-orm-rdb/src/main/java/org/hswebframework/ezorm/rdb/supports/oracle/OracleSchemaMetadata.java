@@ -16,6 +16,7 @@ public class OracleSchemaMetadata extends RDBSchemaMetadata {
                 + " from (select sys_extract_utc(systimestamp) ts from dual)"));
         addFeature(new OraclePaginator());
         addFeature(new OracleConditionalUpdateReturning());
+        addFeature(new OracleBatchUpdateSqlBuilder());
 
         addFeature(new OracleTableMetadataParser(this));
         addFeature(new OracleAlterTableSqlBuilder());
