@@ -10,7 +10,6 @@ import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.*;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
-import org.hswebframework.ezorm.rdb.operator.dml.update.ValuesById;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateColumn;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
 
@@ -83,12 +82,6 @@ public class DefaultUpdateSqlBuilder extends AbstractTermsFragmentBuilder<Update
             if (column.getFunction() != null) {
                 fragments.add(metadata.findFeatureNow(createFeatureId(column.getFunction()))
                     .create(metadata.getName(), metadata, column));
-            } else if (value instanceof ValuesById batch) {
-                fragments.addSql("CASE", batch.key().getQuoteName());
-                batch.values().forEach((id, item) -> fragments
-                    .addSql("WHEN").addValue(SqlFragments.encodeValue(batch.key(), id))
-                    .addSql("THEN").addValue(SqlFragments.encodeValue(metadata, item)));
-                fragments.addSql("ELSE", name, "END");
             } else if (value instanceof UpdateAssignments.IfNull init) {
                 fragments.addSql("COALESCE(", name, ",")
                          .addValue(SqlFragments.encodeValue(metadata, init.value()))

@@ -19,6 +19,7 @@ public class SqlServerSchemaMetadata extends RDBSchemaMetadata {
         addFeature(new SqlServerAlterTableSqlBuilder());
         addFeature(new SqlServer2012Paginator());
         addFeature(new SqlServerLockingRead());
+        addFeature(new SqlServerBatchUpdateSqlBuilder());
         addFeature(new SqlServerKeyLock());
         addFeature(new SqlServer2012TableMetadataParser(this));
         addFeature(new SqlServerIndexMetadataParser(this));

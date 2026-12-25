@@ -11,7 +11,9 @@
 
 同步和响应式仓储的 `updateBatchById(Map<K, T> patches)` 使用 Map 的键定位记录。非空可更新属性参与写入，主键、未提交属性和不可更新列保持原值。缺失行不会新增，返回值为实际更新数。调用方需要原子性时使用同一事务。
 
-默认关系型仓储要求单列主键，按更新列集合分组并限制单次行数和参数量。每组用参数化 `CASE` 与 `IN` 更新。映射事件按批发布，监听器可通过 `MappingContextKeys.BATCH_UPDATE_VALUES` 对应的函数按旧行获取可编辑赋值，不依赖查询结果顺序。自定义仓储默认委托已有的按 ID 更新。配置专用响应式 CRUD 拦截器的表保留单行执行，以保留虚拟列及替代写入逻辑。
+默认关系型仓储要求单列主键，按更新列集合分组并限制单次行数和参数量。由 `BatchUpdateSqlBuilder` 生成每批 SQL。PostgreSQL 和 openGauss 使用 `UPDATE ... FROM (VALUES ...)`，SQL Server 使用 `UPDATE ... FROM ... JOIN (VALUES ...)`，MySQL 5.7 和 8 使用 `UPDATE ... JOIN (SELECT ... UNION ALL ...)`。H2、Oracle、KingbaseES MySQL 兼容模式和未注册专用实现的方言默认使用参数化 `CASE` 与 `IN`。可在 Schema 或表上注册同一 Feature 扩展方言。
+
+原生连接要求各行更新列一致，且唯一条件为原始主键集合。监听器追加条件、额外赋值或只为部分行补列时，该批复用普通 UPDATE 的条件和参数化 `CASE` 赋值。映射事件按批发布，监听器可通过 `MappingContextKeys.BATCH_UPDATE_VALUES` 对应的函数按旧行获取可编辑赋值，不依赖查询结果顺序。自定义仓储默认委托已有的按 ID 更新。配置专用响应式 CRUD 拦截器的表保留单行执行，以保留虚拟列及替代写入逻辑。
 
 ## 数据库时间
 

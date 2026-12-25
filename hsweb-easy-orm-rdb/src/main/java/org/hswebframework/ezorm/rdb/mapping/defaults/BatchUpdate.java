@@ -3,8 +3,8 @@ package org.hswebframework.ezorm.rdb.mapping.defaults;
 import org.hswebframework.ezorm.rdb.events.ContextKey;
 import org.hswebframework.ezorm.rdb.mapping.events.MappingContextKeys;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
+import org.hswebframework.ezorm.rdb.operator.dml.update.BatchUpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
-import org.hswebframework.ezorm.rdb.operator.dml.update.ValuesById;
 import org.hswebframework.ezorm.rdb.utils.PropertyUtils;
 
 import java.util.*;
@@ -16,20 +16,24 @@ import java.util.function.Function;
  */
 final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
     private static final int MAX_ROWS = 200;
-    // 每行一个 IN 参数，每个赋值两个 CASE 参数。为方言和附加条件预留空间。
+    // 按回退到 CASE 的最坏情况分批，每行一个 IN 参数，每个赋值两个参数。
     private static final int PARAMETER_BUDGET = 1800;
 
-    private final RDBColumnMetadata key;
+    private final BatchUpdateOperator batch;
     private final String keyProperty;
     private final Map<Object, Map<String, Object>> rows = new LinkedHashMap<>();
 
     private BatchUpdate(DefaultRepository<E> repository, RDBColumnMetadata key, List<E> inputs) {
-        super(repository.getTable(), repository.operator.dml().update(repository.getTable()),
+        this(repository, new BatchUpdateOperator(repository.getTable(), key), inputs);
+    }
+
+    private BatchUpdate(DefaultRepository<E> repository, BatchUpdateOperator batch, List<E> inputs) {
+        super(repository.getTable(), batch,
               repository.mapping, repository.getDefaultContextKeyValue(MappingContextKeys.instance(inputs)));
         contextKeyValues.add(ContextKey.<Function<Object, Map<String, Object>>>of(
             MappingContextKeys.BATCH_UPDATE_VALUES).value(this::valuesFor));
-        this.key = key;
-        this.keyProperty = mapping.getPropertyByColumnName(key.getName()).orElseThrow();
+        this.batch = batch;
+        this.keyProperty = mapping.getPropertyByColumnName(batch.getKey().getName()).orElseThrow();
     }
 
     static <K, E> List<BatchUpdate<E>> groups(DefaultRepository<E> repository, Map<K, E> patches) {
@@ -78,17 +82,11 @@ final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
 
     UpdateResultOperator executeBatch() {
         return doExecute(() -> {
-            Map<String, Map<Object, Object>> byColumn = new LinkedHashMap<>();
             rows.forEach((id, row) -> {
                 tempInstance.forEach(row::putIfAbsent);
-                row.forEach((column, value) -> {
-                    if (value != null && !key.getName().equals(column)) {
-                        byColumn.computeIfAbsent(column, ignore -> new LinkedHashMap<>()).put(id, value);
-                    }
-                });
+                batch.addRow(id, row);
             });
-            byColumn.forEach((column, values) -> operator.set(column, new ValuesById(key, values)));
-            return operator.where(dsl -> terms.forEach(dsl::accept)).execute();
+            return batch.where(dsl -> terms.forEach(dsl::accept)).execute();
         });
     }
 }
