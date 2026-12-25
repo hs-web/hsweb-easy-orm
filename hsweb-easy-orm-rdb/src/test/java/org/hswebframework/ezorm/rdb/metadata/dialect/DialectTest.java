@@ -2,6 +2,8 @@ package org.hswebframework.ezorm.rdb.metadata.dialect;
 
 import org.hswebframework.ezorm.rdb.metadata.DataType;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
+import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
+import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.supports.kingbase.mysql.KingbaseMysqlDialect;
 import org.hswebframework.ezorm.rdb.supports.mysql.MysqlSchemaMetadata;
@@ -15,6 +17,27 @@ import java.sql.JDBCType;
 import java.util.Arrays;
 
 public class DialectTest {
+
+    @Test
+    public void matchTableDeclarationsToCatalogIdentifiers() {
+        Assert.assertEquals("audit_job", catalogName(Dialect.POSTGRES, "Audit_Job"));
+        Assert.assertEquals("Audit.Job", catalogName(Dialect.POSTGRES, "\"Audit.Job\""));
+        Assert.assertEquals("Audit\"Job", catalogName(Dialect.POSTGRES, "\"Audit\"\"Job\""));
+        Assert.assertEquals("audit_job", catalogName(new OpengaussDialect(), "Audit_Job"));
+        Assert.assertEquals("Audit]Job", catalogName(Dialect.MSSQL, "[Audit]]Job]"));
+        Assert.assertEquals("Audit_Job", catalogName(Dialect.MSSQL, "Audit_Job"));
+        Assert.assertEquals("AUDIT_JOB", catalogName(Dialect.ORACLE, "Audit_Job"));
+        Assert.assertEquals("Audit_Job", catalogName(Dialect.MYSQL, "`Audit_Job`"));
+        var actual = new RDBTableMetadata("audit_job");
+        actual.setRealName("Audit_Job");
+        Assert.assertEquals("Audit_Job", actual.catalogName());
+    }
+
+    private String catalogName(Dialect dialect, String name) {
+        var schema = new RDBSchemaMetadata("test");
+        new RDBDatabaseMetadata(dialect).addSchema(schema);
+        return schema.newTable(name).catalogName();
+    }
 
     @Test
     public void parameterizedTypesKeepTheExistingDialectExtensionPoint() {

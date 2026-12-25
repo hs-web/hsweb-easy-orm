@@ -17,6 +17,7 @@ import java.time.ZonedDateTime;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Collections;
 import java.util.StringJoiner;
 
@@ -189,6 +190,11 @@ public class PostgresqlDialect extends DefaultDialect {
     @Override
     public boolean isColumnToUpperCase() {
         return false;
+    }
+
+    @Override
+    public String foldIdentifier(String name) {
+        return name.toLowerCase(Locale.ROOT);
     }
 
     @Override
