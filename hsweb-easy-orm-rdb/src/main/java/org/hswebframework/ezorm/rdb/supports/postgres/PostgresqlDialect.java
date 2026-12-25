@@ -17,7 +17,6 @@ import java.time.ZonedDateTime;
 import java.lang.reflect.Array;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Collections;
 import java.util.StringJoiner;
 
@@ -194,7 +193,14 @@ public class PostgresqlDialect extends DefaultDialect {
 
     @Override
     public String foldIdentifier(String name) {
-        return name.toLowerCase(Locale.ROOT);
+        // PostgreSQL 在 UTF-8 库中只折叠 ASCII 大写字母，非 ASCII 字符保持原样。
+        char[] chars = name.toCharArray();
+        for (int i = 0; i < chars.length; i++) {
+            if (chars[i] >= 'A' && chars[i] <= 'Z') {
+                chars[i] += 'a' - 'A';
+            }
+        }
+        return new String(chars);
     }
 
     @Override

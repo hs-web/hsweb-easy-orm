@@ -21,6 +21,7 @@ public class DialectTest {
     @Test
     public void matchTableDeclarationsToCatalogIdentifiers() {
         Assert.assertEquals("audit_job", catalogName(Dialect.POSTGRES, "Audit_Job"));
+        Assert.assertEquals("audit_ÉtÉ", catalogName(Dialect.POSTGRES, "Audit_ÉTÉ"));
         Assert.assertEquals("Audit.Job", catalogName(Dialect.POSTGRES, "\"Audit.Job\""));
         Assert.assertEquals("Audit\"Job", catalogName(Dialect.POSTGRES, "\"Audit\"\"Job\""));
         Assert.assertEquals("audit_job", catalogName(new OpengaussDialect(), "Audit_Job"));
