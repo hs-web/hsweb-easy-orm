@@ -124,7 +124,7 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
                         }, 1)
                         .reduce(0, Math::addExact);
                 }
-                return new BatchUpdateKeys(this, page).reactive()
+                return BatchUpdateSnapshot.reactive(this, page)
                     .flatMapIterable(keys -> BatchUpdate.groups(this, page, keys, assignments))
                     .concatMap(batch -> batch.executeBatch().reactive(), 1)
                     .reduce(0, Math::addExact);

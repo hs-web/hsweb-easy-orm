@@ -6,6 +6,8 @@ import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.core.param.TermType;
 import org.hswebframework.ezorm.rdb.ConnectionProvider;
 import org.hswebframework.ezorm.rdb.events.ContextKey;
+import org.hswebframework.ezorm.rdb.events.EventContext;
+import org.hswebframework.ezorm.rdb.events.EventType;
 import org.hswebframework.ezorm.rdb.events.ContextKeys;
 import org.hswebframework.ezorm.rdb.mapping.DSLUpdate;
 import org.hswebframework.ezorm.rdb.events.EventListener;
@@ -57,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import static org.junit.Assert.*;
 
@@ -178,6 +181,14 @@ public class BatchUpdateDialectIntegrationTest {
         }
     }
 
+    @Getter
+    @Setter
+    @Table(name = "ez_batch_numeric")
+    public static class NumericRow {
+        @Id @Column private Integer id;
+        @Column private Integer amount;
+    }
+
     private void verify(Connection connection, RDBSchemaMetadata schema, Dialect dialect, String nativeSql) throws Exception {
         var database = new RDBDatabaseMetadata(dialect);
         database.addSchema(schema);
@@ -187,7 +198,7 @@ public class BatchUpdateDialectIntegrationTest {
         database.addFeature(new JdbcSyncSqlExecutor() {
             @Override
             public Connection getConnection(SqlRequest request) {
-                if (request.getSql().startsWith("SELECT")) reads.add(request.getSql());
+                if (request.getSql().stripLeading().regionMatches(true, 0, "SELECT", 0, 6)) reads.add(request.getSql());
                 else updates.add(request.getSql());
                 return connection;
             }
@@ -231,17 +242,54 @@ public class BatchUpdateDialectIntegrationTest {
             boolean autoCommit = connection.getAutoCommit();
             try {
                 connection.setAutoCommit(false);
+                // 普通字符串主键必须服从目标列的排序规则。单个输入没有相互冲突的风险。
+                assertEquals(0, repository.updateById(List.of(Row.patch("missing", "none"))));
+                assertTrue(reads.isEmpty());
+                if (dialect == Dialect.H2) {
+                    // 声明精确比较的 VARCHAR 以及标准整数主键，可以直接写入。
+                    var id = table.getColumn("id").orElseThrow();
+                    id.setExactString(true);
+                    assertEquals(0, repository.updateById(List.of(Row.patch("a", "x"), Row.patch("A", "y"))));
+                    id.setExactString(false);
+                    var numeric = parser.parseTableMetadata(NumericRow.class).orElseThrow();
+                    schema.addTable(numeric);
+                    var numbers = new EntityResultWrapper<>(NumericRow::new);
+                    numbers.setMapping(numeric.<EntityColumnMapping>findFeatureNow(
+                        MappingFeatureType.columnPropertyMapping.createFeatureId(NumericRow.class)));
+                    var integers = new DefaultSyncRepository<NumericRow, Integer>(
+                        DefaultDatabaseOperator.of(database), numeric, NumericRow.class, numbers);
+                    sql.execute("CREATE TABLE ez_batch_numeric (id integer primary key, amount integer)");
+                    sql.execute("INSERT INTO ez_batch_numeric VALUES (1, 0), (2, 0)");
+                    var first = new NumericRow();
+                    first.id = 1;
+                    var second = new NumericRow();
+                    second.id = 2;
+                    assertEquals(3, integers.updateById(List.of(first, second, first),
+                        (row, set) -> set.increment(NumericRow::getAmount, 1)));
+                    assertTrue(reads.toString(), reads.isEmpty());
+                    try (var counts = sql.executeQuery("SELECT amount FROM ez_batch_numeric ORDER BY id")) {
+                        assertTrue(counts.next());
+                        assertEquals(2, counts.getInt(1));
+                        assertTrue(counts.next());
+                        assertEquals(1, counts.getInt(1));
+                    }
+                    sql.execute("DROP TABLE ez_batch_numeric");
+                }
+                updates.clear();
+                for (boolean snapshot : new boolean[]{false, true}) {
+                    if (snapshot) table.addFeature(new SnapshotListener(events));
+                    for (int size : new int[]{1_000, 10_000}) {
+                        verifyBatches(connection, repository, updates, reads, nativeSql, size, snapshot);
+                        assertEquals(snapshot ? size / 200 * 8 : 0, events.size());
+                        connection.rollback();
+                        events.clear();
+                        updates.clear();
+                    }
+                }
                 table.addFeature((EventListener) (type, context) -> {
                     if (type == MappingEventTypes.update_before) events.add("before");
                     if (type == MappingEventTypes.update_after) events.add("after");
                 });
-                for (int size : new int[]{1_000, 10_000}) {
-                    verifyBatches(connection, repository, updates, reads, nativeSql, size);
-                    assertEquals(size / 200 * 8, events.size());
-                    connection.rollback();
-                    events.clear();
-                    updates.clear();
-                }
                 sql.execute("INSERT INTO ez_batch_events (id,label,note) VALUES ('a','old','one')");
                 sql.execute("INSERT INTO ez_batch_events (id,label,note) VALUES ('b','old','two')");
                 connection.commit();
@@ -384,8 +432,38 @@ public class BatchUpdateDialectIntegrationTest {
         }
     }
 
+    private static final class SnapshotListener implements EventListener {
+        private final List<String> events;
+
+        private SnapshotListener(List<String> events) {
+            this.events = events;
+        }
+
+        @Override
+        public boolean requiresBatchUpdateSnapshot(Class<?> entityType) {
+            return entityType == Row.class;
+        }
+
+        @Override
+        public void onEvent(EventType type, EventContext context) {
+            if (type == MappingEventTypes.update_before) {
+                var snapshot = context.get(ContextKey.<Supplier<List<Object>>>of(
+                    MappingContextKeys.BATCH_UPDATE_SNAPSHOT)).orElseThrow().get();
+                assertEquals(200, snapshot.size());
+                var values = context.get(ContextKey.<Function<Object, Map<String, Object>>>of(
+                    MappingContextKeys.BATCH_UPDATE_VALUES)).orElseThrow();
+                for (var row : snapshot) {
+                    assertNotNull(((Row) row).rowId);
+                    assertNotNull(values.apply(row));
+                }
+                events.add("before");
+            }
+            if (type == MappingEventTypes.update_after) events.add("after");
+        }
+    }
+
     private void verifyBatches(Connection connection, DefaultSyncRepository<Row, String> repository,
-                               List<String> updates, List<String> reads, String nativeSql, int size) throws SQLException {
+                               List<String> updates, List<String> reads, String nativeSql, int size, boolean snapshot) throws SQLException {
         var patches = new ArrayList<Row>(size);
         try (var seed = connection.prepareStatement("INSERT INTO ez_batch_events (id) VALUES (?)")) {
             for (int i = 0; i < size; i++) {
@@ -458,8 +536,10 @@ public class BatchUpdateDialectIntegrationTest {
                     : NativeSql.of("COALESCE(amount, ?) + ?", 100 + delta, delta));
             }));
             elapsed = System.nanoTime() - start;
-            System.out.printf("%s %s rows=%d updates=%d elapsed=%.2fms reads=%d%n",
-                dialectName(connection), mixed ? "mixed" : "uniform", size, updates.size(), elapsed / 1e6, reads.size());
+            System.out.printf("%s %s %s rows=%d updates=%d elapsed=%.2fms reads=%d%n",
+                dialectName(connection), snapshot ? "snapshot" : "keys", mixed ? "mixed" : "uniform",
+                size, updates.size(), elapsed / 1e6, reads.size());
+            assertTrue(reads.stream().allMatch(sql -> sql.contains("input_pos") != snapshot));
             assertEquals(size / 200, reads.size());
             assertEquals(size / 200, updates.size());
             assertTrue(updates.stream().allMatch(sql ->

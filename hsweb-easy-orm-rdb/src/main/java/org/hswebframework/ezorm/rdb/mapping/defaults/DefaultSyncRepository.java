@@ -75,7 +75,7 @@ public class DefaultSyncRepository<E, K> extends DefaultRepository<E> implements
             while (iterator.hasNext()) {
                 var page = new ArrayList<E>(BatchUpdate.MAX_ROWS);
                 while (iterator.hasNext() && page.size() < BatchUpdate.MAX_ROWS) page.add(iterator.next());
-                var keys = new BatchUpdateKeys(this, page).sync();
+                var keys = BatchUpdateSnapshot.sync(this, page);
                 for (var batch : BatchUpdate.groups(this, page, keys, assignments)) {
                     count = Math.addExact(count, batch.executeBatch().sync());
                 }

@@ -51,7 +51,7 @@ final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
     }
 
     static <E> List<BatchUpdate<E>> groups(DefaultRepository<E> repository, List<E> inputs,
-                                            BatchUpdateKeys keys, BiConsumer<E, UpdateRow<E>> assignments) {
+                                            BatchUpdateSnapshot keys, BiConsumer<E, UpdateRow<E>> assignments) {
         var table = repository.getTable();
         var key = keys.column;
         var batches = new ArrayList<BatchUpdate<E>>();
@@ -84,7 +84,22 @@ final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
             batch.inputs.add(entity);
             batch.rows.put(id, row);
         }
+        // 后续分组的目标可能已被上轮写入或监听器修改，不能共用首轮旧值。
+        if (!batches.isEmpty()) {
+            var first = batches.get(0);
+            var before = keys.before(first.rows.keySet());
+            if (before != null) first.attachSnapshot(before);
+        }
         return batches;
+    }
+
+    private void attachSnapshot(List<Object> rows) {
+        contextKeyValues.add(ContextKey.<Supplier<List<Object>>>of(MappingContextKeys.BATCH_UPDATE_SNAPSHOT)
+            .value(() -> {
+                prepareWhere();
+                // restrictTo 将主键条件放在首位，其余过滤条件独立分组。
+                return batch.getParameter().getWhere().size() == 1 ? rows : null;
+            }));
     }
 
     // 读旧值和写入使用相同条件。快照后拒绝继续追加条件，防止事件范围漂移。
