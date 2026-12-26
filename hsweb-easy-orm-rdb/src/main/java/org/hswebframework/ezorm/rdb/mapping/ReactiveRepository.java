@@ -16,6 +16,7 @@ import reactor.core.publisher.Mono;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * 响应式仓库接口
@@ -198,6 +199,15 @@ public interface ReactiveRepository<T, K> {
 
     default Mono<Integer> updateById(Collection<T> data) {
         return updateById(Flux.fromIterable(data));
+    }
+
+    /** 在各实体非空属性的基础上指定逐行赋值。回调在订阅时同步执行。 */
+    default Mono<Integer> updateById(Publisher<T> data, BiConsumer<T, UpdateRow<T>> assignments) {
+        return Mono.error(new UnsupportedOperationException("Repository does not support row assignments"));
+    }
+
+    default Mono<Integer> updateById(Collection<T> data, BiConsumer<T, UpdateRow<T>> assignments) {
+        return updateById(Flux.fromIterable(data), assignments);
     }
 
     /**

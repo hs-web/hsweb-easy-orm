@@ -285,6 +285,17 @@ public class DefaultReactiveRepositoryTest {
         Assert.assertEquals(0, (int) reactiveRepository.updateById(java.util.List.of()).block());
         Assert.assertThrows(IllegalArgumentException.class,
             () -> reactiveRepository.updateById(java.util.List.of(new TestEntity())).block());
+        var increments = reactiveRepository.updateById(reactor.core.publisher.Flux.just(first, second),
+            (row, set) -> set.increment(TestEntity::getState, 2).setNull(TestEntity::getName));
+        for (int i = 1; i <= 2; i++) {
+            Assert.assertEquals(2, (int) increments.block());
+            var result = reactiveRepository.findById(first.getId()).block();
+            Assert.assertNull(result.getName());
+            Assert.assertEquals(Byte.valueOf((byte) (1 + 2 * i)), result.getState());
+        }
+        Assert.assertEquals(2, (int) reactiveRepository.updateById(java.util.List.of(first, second),
+            (row, set) -> set.setIfNull(TestEntity::getName, row.getId())).block());
+        Assert.assertEquals(first.getId(), reactiveRepository.findById(first.getId()).block().getName());
         second.setId(first.getId());
         Assert.assertEquals(2, (int) reactiveRepository.updateById(java.util.List.of(first, second)).block());
         Assert.assertEquals("two", reactiveRepository.findById(first.getId()).block().getName());

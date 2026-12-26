@@ -25,6 +25,7 @@ public class BatchUpdateOperator extends BuildParameterUpdateOperator {
     public void addRow(Object id, Map<String, Object> values) {
         values.forEach((name, value) -> {
             if (value == null) return;
+            UpdateAssignments.checkBatchValue(value);
             var column = table.getColumn(name).orElse(null);
             if (column == null || column.isPrimaryKey() || !column.isUpdatable()) return;
             columns.computeIfAbsent(column, ignored -> new LinkedHashMap<>()).put(id, value);

@@ -5,8 +5,10 @@ import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.operator.dml.update.BatchUpdateOperator;
+import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
 
 import java.util.ArrayList;
+import java.util.Map;
 import java.util.Set;
 
 /** 主键连接更新。派生表统一使用 v(k, c0, c1, ...)，目标表使用 t。 */
@@ -29,15 +31,29 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
             && batch.getKey().getName().equals(term.getColumn())
             && term.getTerms().isEmpty() && term.getOptions().isEmpty()
             && new ArrayList<>(ids).equals(term.getValue())
-            && batch.getColumns().values().stream().allMatch(values -> values.keySet().equals(ids));
+            && batch.getColumns().values().stream().allMatch(values ->
+                values.keySet().equals(ids) && sameOperation(values));
+    }
+
+    // 一列只有一条 SET 表达式。混合操作须在 CASE 的各分支独立渲染。
+    private static boolean sameOperation(Map<Object, Object> values) {
+        var first = operation(values.values().iterator().next());
+        return values.values().stream().allMatch(value -> operation(value) == first);
+    }
+
+    private static Class<?> operation(Object value) {
+        return value instanceof UpdateAssignments.Expression ? value.getClass() : null;
     }
 
     protected SqlFragments assignments(BatchUpdateOperator batch, String prefix) {
         var sql = new BatchSqlFragments();
         int index = 0;
-        for (var column : batch.getColumns().keySet()) {
+        for (var entry : batch.getColumns().entrySet()) {
             if (index > 0) sql.add(SqlFragments.COMMA);
-            sql.addSql(prefix + column.getQuoteName(), "= v.c" + index++);
+            var column = entry.getKey();
+            sql.addSql(prefix + column.getQuoteName(), "=");
+            DefaultUpdateSqlBuilder.appendValue(sql, column, entry.getValue().values().iterator().next(),
+                                                "t." + column.getQuoteName(), "v.c" + index++);
         }
         return sql;
     }
@@ -53,7 +69,7 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
             int index = 0;
             for (var entry : batch.getColumns().entrySet()) {
                 sql.add(SqlFragments.COMMA)
-                   .addValue(SqlFragments.encodeValue(entry.getKey(), entry.getValue().get(id)));
+                   .addValue(SqlFragments.encodeValue(entry.getKey(), UpdateAssignments.operand(entry.getValue().get(id))));
                 if (first) sql.addSql("AS c" + index++);
             }
             sql.add(from);
@@ -70,7 +86,7 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
             first = false;
             sql.addSql("(").addValue(SqlFragments.encodeValue(batch.getKey(), id));
             batch.getColumns().forEach((column, values) -> sql.add(SqlFragments.COMMA)
-                .addValue(SqlFragments.encodeValue(column, values.get(id))));
+                .addValue(SqlFragments.encodeValue(column, UpdateAssignments.operand(values.get(id)))));
             sql.addSql(")");
         }
         sql.addSql(") AS v(k");

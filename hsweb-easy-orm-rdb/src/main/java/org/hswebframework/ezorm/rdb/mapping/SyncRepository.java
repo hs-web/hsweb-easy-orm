@@ -6,6 +6,7 @@ import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
 import reactor.core.publisher.Mono;
 
 import java.util.*;
+import java.util.function.BiConsumer;
 
 @SuppressWarnings("all")
 public interface SyncRepository<T, K> {
@@ -40,6 +41,11 @@ public interface SyncRepository<T, K> {
             count = Math.addExact(count, updateById(PropertyUtils.requireId(row), row));
         }
         return count;
+    }
+
+    /** 在各实体非空属性的基础上指定逐行赋值。 */
+    default int updateById(Collection<T> data, BiConsumer<T, UpdateRow<T>> assignments) {
+        throw new UnsupportedOperationException("Repository does not support row assignments");
     }
 
     void insert(T data);

@@ -20,6 +20,7 @@ import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.DefaultBatchUpdateSqlBuilder;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
@@ -165,6 +166,7 @@ public class BatchUpdateDialectIntegrationTest {
         @Id @Column(name = "id") private String rowId;
         @Column private String label;
         @Column private String note;
+        @Column private Integer amount;
 
         static Row patch(String id, String value) {
             Row row = new Row();
@@ -220,7 +222,7 @@ public class BatchUpdateDialectIntegrationTest {
         };
 
         try (var sql = connection.createStatement()) {
-            sql.execute("CREATE TABLE ez_batch_events (id varchar(32) primary key, label varchar(64), note varchar(32))");
+            sql.execute("CREATE TABLE ez_batch_events (id varchar(32) primary key, label varchar(64), note varchar(32), amount integer)");
             boolean autoCommit = connection.getAutoCommit();
             try {
                 connection.setAutoCommit(false);
@@ -230,15 +232,43 @@ public class BatchUpdateDialectIntegrationTest {
                 });
                 for (int size : new int[]{1_000, 10_000}) {
                     verifyBatches(connection, repository, updates, nativeSql, size);
-                    assertEquals(size / 200 * 2, events.size());
+                    assertEquals(size / 200 * 4, events.size());
                     connection.rollback();
                     events.clear();
                     updates.clear();
                 }
-                table.addFeature(listener);
-                sql.execute("INSERT INTO ez_batch_events VALUES ('a','old','one')");
-                sql.execute("INSERT INTO ez_batch_events VALUES ('b','old','two')");
+                sql.execute("INSERT INTO ez_batch_events (id,label,note) VALUES ('a','old','one')");
+                sql.execute("INSERT INTO ez_batch_events (id,label,note) VALUES ('b','old','two')");
                 connection.commit();
+                var pair = List.of(Row.patch("a", null), Row.patch("b", null));
+                assertThrows(IllegalArgumentException.class, () ->
+                    repository.updateById(pair, (row, set) -> set.set(Row::getAmount, NativeSql.of("amount+1"))));
+                assertThrows(IllegalArgumentException.class, () ->
+                    repository.updateById(pair, (row, set) -> set.setIfNull(Row::getAmount, NativeSql.of("1"))));
+                assertThrows(IllegalArgumentException.class, () ->
+                    repository.updateById(pair, (row, set) -> set.setNull(Row::getRowId)));
+                assertTrue(updates.isEmpty());
+                assertEquals(2, repository.updateById(pair, (row, set) -> {
+                    if ("a".equals(row.rowId)) {
+                        set.increment(Row::getAmount, 1).setNull(Row::getNote);
+                    } else {
+                        set.set(Row::getAmount, 7).set(Row::getNote, "B");
+                    }
+                }));
+                assertEquals(1, updates.size());
+                assertTrue(updates.get(0).contains("CASE"));
+                try (var rows = sql.executeQuery("SELECT amount, note FROM ez_batch_events ORDER BY id")) {
+                    assertTrue(rows.next());
+                    assertNull(rows.getObject(1));
+                    assertNull(rows.getString(2));
+                    assertTrue(rows.next());
+                    assertEquals(7, rows.getInt(1));
+                    assertEquals("B", rows.getString(2));
+                }
+                connection.rollback();
+                events.clear();
+                updates.clear();
+                table.addFeature(listener);
                 var a = Row.patch("a", "a's");
                 var b = Row.patch("b", "new");
                 a.note = "first";
@@ -321,6 +351,38 @@ public class BatchUpdateDialectIntegrationTest {
             assertTrue(rows.next());
             assertEquals(size, rows.getInt(1));
         }
+
+        updates.clear();
+        try (var sql = connection.createStatement()) {
+            sql.executeUpdate("UPDATE ez_batch_events SET amount = 5, label = NULL WHERE id <> 'row0'");
+            sql.executeUpdate("UPDATE ez_batch_events SET amount = 5, label = 'keep' WHERE id = 'row0'");
+        }
+        start = System.nanoTime();
+        assertEquals(size, repository.updateById(patches, (row, set) -> set
+            .increment(Row::getAmount, delta(row.rowId))
+            .setIfNull(Row::getLabel, row.rowId)
+            .setNull(Row::getNote)));
+        elapsed = System.nanoTime() - start;
+        System.out.printf("%s expressions rows=%d updates=%d elapsed=%.2fms%n",
+            dialectName(connection), size, updates.size(), elapsed / 1e6);
+        assertEquals(size / 200, updates.size());
+        assertTrue(updates.stream().allMatch(sql -> sql.contains(nativeSql) && sql.contains("COALESCE")));
+        try (var sql = connection.createStatement();
+             var rows = sql.executeQuery("SELECT id, label, note, amount FROM ez_batch_events")) {
+            int count = 0;
+            while (rows.next()) {
+                String id = rows.getString(1);
+                assertEquals(id.equals("row0") ? "keep" : id, rows.getString(2));
+                assertNull(rows.getString(3));
+                assertEquals(5 + delta(id), rows.getInt(4));
+                count++;
+            }
+            assertEquals(size, count);
+        }
+    }
+
+    private static int delta(String id) {
+        return Integer.parseInt(id.substring(3)) % 9 + 1;
     }
 
     private String dialectName(Connection connection) throws SQLException {

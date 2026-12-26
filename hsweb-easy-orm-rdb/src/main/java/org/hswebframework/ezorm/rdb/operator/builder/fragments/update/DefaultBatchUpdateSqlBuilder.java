@@ -18,10 +18,12 @@ public class DefaultBatchUpdateSqlBuilder implements BatchUpdateSqlBuilder {
         var key = batch.getKey();
         batch.getColumns().forEach((column, values) -> {
             String name = column.getQuoteName();
-            var sql = new BatchSqlFragments().addSql(name, "= CASE", key.getQuoteName());
-            values.forEach((id, value) -> sql
-                .addSql("WHEN").addValue(SqlFragments.encodeValue(key, id))
-                .addSql("THEN").addValue(SqlFragments.encodeValue(column, value)));
+            var sql = new BatchSqlFragments();
+            sql.addSql(name, "= CASE", key.getQuoteName());
+            values.forEach((id, value) -> {
+                sql.addSql("WHEN").addValue(SqlFragments.encodeValue(key, id)).addSql("THEN");
+                DefaultUpdateSqlBuilder.appendValue(sql, column, value, name, null);
+            });
             var request = sql.addSql("ELSE", name, "END").toRequest();
             var assignment = NativeSqlUpdateColumn.of(column.getName(), request.getSql(), request.getParameters());
             assignment.setValue(values);

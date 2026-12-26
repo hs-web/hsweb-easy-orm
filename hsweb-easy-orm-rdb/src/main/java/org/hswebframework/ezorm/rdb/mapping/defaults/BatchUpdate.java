@@ -2,6 +2,7 @@ package org.hswebframework.ezorm.rdb.mapping.defaults;
 
 import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.rdb.events.ContextKey;
+import org.hswebframework.ezorm.rdb.mapping.UpdateRow;
 import org.hswebframework.ezorm.rdb.mapping.events.MappingContextKeys;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.operator.dml.update.BatchUpdateOperator;
@@ -9,6 +10,7 @@ import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
 import org.hswebframework.ezorm.rdb.utils.PropertyUtils;
 
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -48,7 +50,8 @@ final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
         return (K) id;
     }
 
-    static <E> List<BatchUpdate<E>> groups(DefaultRepository<E> repository, List<E> page) {
+    static <E> List<BatchUpdate<E>> groups(DefaultRepository<E> repository, List<E> page,
+                                           BiConsumer<E, UpdateRow<E>> assignments) {
         var table = repository.getTable();
         var primary = table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).toList();
         if (primary.size() != 1) throw new IllegalArgumentException("Batch update requires one primary key");
@@ -71,6 +74,7 @@ final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
                 Object value = repository.getProperty(entity, property);
                 if (value != null) row.put(metadata.getName(), value);
             });
+            if (assignments != null) assignments.accept(entity, new UpdateRow<>(repository.mapping, row::put));
             if (row.isEmpty()) throw new IllegalArgumentException("No columns are updated");
             var batch = groups.computeIfAbsent(row.keySet(), ignored -> {
                 var group = new BatchUpdate<>(repository, key, new ArrayList<>());
