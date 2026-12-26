@@ -232,7 +232,7 @@ public class BatchUpdateDialectIntegrationTest {
                 });
                 for (int size : new int[]{1_000, 10_000}) {
                     verifyBatches(connection, repository, updates, nativeSql, size);
-                    assertEquals(size / 200 * 6, events.size());
+                    assertEquals(size / 200 * 8, events.size());
                     connection.rollback();
                     events.clear();
                     updates.clear();
@@ -268,7 +268,7 @@ public class BatchUpdateDialectIntegrationTest {
                 sql.executeUpdate("UPDATE ez_batch_events SET amount = 9 WHERE id = 'a'");
                 assertEquals(2, repository.updateById(pair, (row, set) -> set.setIfNull(Row::getAmount,
                     NativeSql.of("COALESCE(amount, ?) + ?", 3, 4))));
-                assertTrue(updates.get(0).contains("CASE"));
+                assertTrue(updates.get(0), updates.get(0).contains(nativeSql));
                 assertEquals(2, repository.updateById(pair, (row, set) -> set.set(Row::getAmount,
                     "a".equals(row.rowId) ? 6 : NativeSql.of("amount + ?", 2))));
                 assertTrue(updates.get(1).contains("CASE"));
@@ -402,30 +402,39 @@ public class BatchUpdateDialectIntegrationTest {
             assertEquals(size, count);
         }
 
-        updates.clear();
-        start = System.nanoTime();
-        assertEquals(size, repository.updateById(patches, (row, set) -> {
-            int delta = delta(row.rowId);
-            set.set(Row::getAmount, delta % 2 == 0
-                ? NativeSql.of("amount + ?", delta)
-                : NativeSql.of("COALESCE(amount, ?) + ?", 100, delta));
-        }));
-        elapsed = System.nanoTime() - start;
-        System.out.printf("%s NativeSql rows=%d updates=%d elapsed=%.2fms%n",
-            dialectName(connection), size, updates.size(), elapsed / 1e6);
-        assertEquals(size / 200, updates.size());
-        assertTrue(updates.stream().allMatch(sql -> sql.contains("CASE") && sql.contains("COALESCE")));
-        try (var sql = connection.createStatement();
-             var rows = sql.executeQuery("SELECT id, label, note, amount FROM ez_batch_events")) {
-            int count = 0;
-            while (rows.next()) {
-                String id = rows.getString(1);
-                assertEquals(id, rows.getString(2));
-                assertEquals("updated", rows.getString(3));
-                assertEquals(5 + 2 * delta(id), rows.getInt(4));
-                count++;
+        for (boolean mixed : new boolean[]{false, true}) {
+            // 两组从相同数据开始。空行命中 COALESCE 分支，校验每行两个参数的位置。
+            try (var sql = connection.createStatement()) {
+                sql.executeUpdate("UPDATE ez_batch_events SET amount = 5, label = NULL, note = NULL");
+                sql.executeUpdate("UPDATE ez_batch_events SET amount = NULL WHERE id IN ('row0', 'row2')");
             }
-            assertEquals(size, count);
+            updates.clear();
+            start = System.nanoTime();
+            assertEquals(size, repository.updateById(patches, (row, set) -> {
+                int delta = delta(row.rowId);
+                set.set(Row::getAmount, mixed && delta % 2 == 0
+                    ? NativeSql.of("amount + ?", delta)
+                    : NativeSql.of("COALESCE(amount, ?) + ?", 100 + delta, delta));
+            }));
+            elapsed = System.nanoTime() - start;
+            System.out.printf("%s %s rows=%d updates=%d elapsed=%.2fms%n",
+                dialectName(connection), mixed ? "mixed" : "uniform", size, updates.size(), elapsed / 1e6);
+            assertEquals(size / 200, updates.size());
+            assertTrue(updates.stream().allMatch(sql ->
+                sql.contains(mixed ? "CASE" : nativeSql) && sql.contains("COALESCE")));
+            try (var sql = connection.createStatement();
+                 var rows = sql.executeQuery("SELECT id, label, note, amount FROM ez_batch_events")) {
+                int count = 0;
+                while (rows.next()) {
+                    String id = rows.getString(1);
+                    assertEquals(id, rows.getString(2));
+                    assertEquals("updated", rows.getString(3));
+                    int original = id.equals("row0") || id.equals("row2") ? 100 + delta(id) : 5;
+                    assertEquals(original + delta(id), rows.getInt(4));
+                    count++;
+                }
+                assertEquals(size, count);
+            }
         }
     }
 

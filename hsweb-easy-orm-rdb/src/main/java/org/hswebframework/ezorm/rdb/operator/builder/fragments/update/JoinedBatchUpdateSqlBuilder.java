@@ -1,16 +1,19 @@
 package org.hswebframework.ezorm.rdb.operator.builder.fragments.update;
 
 import org.hswebframework.ezorm.core.param.TermType;
+import org.hswebframework.ezorm.rdb.executor.NullValue;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.operator.dml.update.BatchUpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
+import org.hswebframework.ezorm.rdb.utils.SqlUtils;
 
 import java.util.ArrayList;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /** 主键连接更新。派生表统一使用 v(k, c0, c1, ...)，目标表使用 t。 */
 public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlBuilder {
@@ -36,11 +39,41 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
                 values.keySet().equals(ids) && canJoinColumn(values));
     }
 
-    // 同一列只有一条 SET 表达式。显式 SQL 可以引用目标行，必须在 SET 的 CASE 分支内求值。
+    // JOIN 将目标表改名为 t，并引入 v(k,c0,...)。保留依赖原表名、子查询作用域或可能歧义的片段。
+    private static final Pattern UNSAFE_JOIN_SCOPE = Pattern.compile(
+        "(?iu)\\b(?:select|k|c[0-9]+)\\b|[\\p{L}\\p{N}_$\"`\\]]\\s*\\.\\s*[\\p{L}_$\"`\\[]|\\$\\w*\\$");
+
     private static boolean canJoinColumn(Map<Object, Object> values) {
-        var first = operation(values.values().iterator().next());
-        return values.values().stream().allMatch(value ->
-            operation(value) == first && !(UpdateAssignments.operand(value) instanceof NativeSql));
+        Object first = values.values().iterator().next();
+        Class<?> kind = operation(first);
+        if (!(UpdateAssignments.operand(first) instanceof NativeSql template)) {
+            return values.values().stream().allMatch(value ->
+                operation(value) == kind && !(UpdateAssignments.operand(value) instanceof NativeSql));
+        }
+        String text = template.getSql();
+        Object[] parameters = template.getParameters();
+        if (text == null || parameters == null || UNSAFE_JOIN_SCOPE.matcher(text).find()) return false;
+        int[] count = {0};
+        SqlUtils.replaceSqlParameterIndexed(text, new StringBuilder(), (sql, i) -> count[0]++);
+        if (parameters.length != count[0]) return false;
+        for (Object value : values.values()) {
+            if (operation(value) != kind || !(UpdateAssignments.operand(value) instanceof NativeSql fragment)
+                || !text.equals(fragment.getSql()) || !compatible(parameters, fragment.getParameters())) return false;
+        }
+        return true;
+    }
+
+    // 派生表同一列共用一个类型。无法确定类型或可能发生跨行隐式转换时保留原来的逐行绑定。
+    private static boolean compatible(Object[] first, Object[] row) {
+        if (row == null || first.length != row.length) return false;
+        for (int i = 0; i < first.length; i++) {
+            if (first[i] == null || row[i] == null || parameterType(first[i]) != parameterType(row[i])) return false;
+        }
+        return true;
+    }
+
+    private static Class<?> parameterType(Object value) {
+        return value instanceof NullValue empty ? empty.getType() : value.getClass();
     }
 
     private static Class<?> operation(Object value) {
@@ -51,48 +84,71 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
         var sql = new BatchSqlFragments();
         int index = 0;
         for (var entry : batch.getColumns().entrySet()) {
-            if (index > 0) sql.add(SqlFragments.COMMA);
+            if (!sql.isEmpty()) sql.add(SqlFragments.COMMA);
             var column = entry.getKey();
+            Object value = entry.getValue().values().iterator().next();
+            String source;
+            if (UpdateAssignments.operand(value) instanceof NativeSql template) {
+                int offset = index;
+                source = SqlUtils.replaceSqlParameter(template.getSql(), 0, i -> "v.c" + (offset + i));
+                index += template.getParameters().length;
+            } else {
+                source = "v.c" + index++;
+            }
             sql.addSql(prefix + column.getQuoteName(), "=");
-            DefaultUpdateSqlBuilder.appendValue(sql, column, entry.getValue().values().iterator().next(),
-                                                "t." + column.getQuoteName(), "v.c" + index++);
+            DefaultUpdateSqlBuilder.appendValue(sql, column, value, "t." + column.getQuoteName(), source);
         }
         return sql;
+    }
+
+    // VALUES 和 UNION ALL 共用参数布局。原生 SQL 的参数与普通更新一样直接绑定，不经过目标列编码。
+    private static int appendRow(BatchSqlFragments sql, BatchUpdateOperator batch, Object id, boolean aliases) {
+        sql.addValue(SqlFragments.encodeValue(batch.getKey(), id));
+        if (aliases) sql.addSql("AS k");
+        int index = 0;
+        for (var entry : batch.getColumns().entrySet()) {
+            Object operand = UpdateAssignments.operand(entry.getValue().get(id));
+            if (operand instanceof NativeSql fragment) {
+                for (Object parameter : fragment.getParameters()) {
+                    sql.add(SqlFragments.COMMA).add(SqlFragments.QUESTION_MARK).addParameter(parameter);
+                    if (aliases) sql.addSql("AS c" + index);
+                    index++;
+                }
+            } else {
+                sql.add(SqlFragments.COMMA).addValue(SqlFragments.encodeValue(entry.getKey(), operand));
+                if (aliases) sql.addSql("AS c" + index);
+                index++;
+            }
+        }
+        return index;
     }
 
     /** 用 SELECT 生成派生表，只有首行需要列别名。Oracle 每行需要 FROM DUAL。 */
     protected SqlFragments unionAll(BatchUpdateOperator batch, Set<Object> ids, SqlFragments from) {
         var sql = new BatchSqlFragments();
-        boolean first = true;
         for (var id : ids) {
+            boolean first = sql.isEmpty();
             if (!first) sql.addSql("UNION ALL");
-            sql.addSql("SELECT").addValue(SqlFragments.encodeValue(batch.getKey(), id));
-            if (first) sql.addSql("AS k");
-            int index = 0;
-            for (var entry : batch.getColumns().entrySet()) {
-                sql.add(SqlFragments.COMMA)
-                   .addValue(SqlFragments.encodeValue(entry.getKey(), UpdateAssignments.operand(entry.getValue().get(id))));
-                if (first) sql.addSql("AS c" + index++);
-            }
+            sql.addSql("SELECT");
+            appendRow(sql, batch, id, first);
             sql.add(from);
-            first = false;
         }
         return sql;
     }
 
     protected SqlFragments values(BatchUpdateOperator batch, Set<Object> ids) {
-        var sql = new BatchSqlFragments().addSql("(VALUES");
-        boolean first = true;
+        var sql = new BatchSqlFragments();
+        sql.addSql("(VALUES");
+        int width = -1;
         for (var id : ids) {
-            if (!first) sql.add(SqlFragments.COMMA);
-            first = false;
-            sql.addSql("(").addValue(SqlFragments.encodeValue(batch.getKey(), id));
-            batch.getColumns().forEach((column, values) -> sql.add(SqlFragments.COMMA)
-                .addValue(SqlFragments.encodeValue(column, UpdateAssignments.operand(values.get(id)))));
+            if (width >= 0) sql.add(SqlFragments.COMMA);
+            sql.addSql("(");
+            width = appendRow(sql, batch, id, false);
             sql.addSql(")");
         }
         sql.addSql(") AS v(k");
-        for (int i = 0; i < batch.getColumns().size(); i++) sql.addSql(", c" + i);
-        return sql.addSql(")");
+        for (int i = 0; i < width; i++) sql.addSql(", c" + i);
+        sql.addSql(")");
+        return sql;
     }
 }

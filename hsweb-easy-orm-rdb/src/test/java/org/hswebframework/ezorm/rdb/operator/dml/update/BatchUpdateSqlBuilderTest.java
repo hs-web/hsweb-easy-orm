@@ -8,6 +8,7 @@ import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
 import org.hswebframework.ezorm.rdb.supports.kingbase.mysql.KingbaseMysqlSchemaMetadata;
@@ -92,6 +93,60 @@ public class BatchUpdateSqlBuilderTest {
         batch.addRow("b", Map.of("note", "two"));
         batch.where(Term.of("row_id", TermType.in, List.of("a", "b")));
         return batch;
+    }
+
+    @Test
+    public void joinProjectsOnlyBoundParametersInRowOrder() {
+        for (var batch : List.of(update(new SqlServerSchemaMetadata("dbo"), Dialect.MSSQL),
+                                 update(new KingbaseMysqlSchemaMetadata("public"), Dialect.KINGBASE_MYSQL))) {
+            column(batch.getTable(), "extra", "extra", false);
+            column(batch.getTable(), "plain", "plain", false);
+            String column = batch.getTable().getColumn("note").orElseThrow().getQuoteName();
+            String expression = "COALESCE(" + column + ", ?) + '?' + ? /* ? */";
+            for (String id : List.of("a", "b")) {
+                batch.addRow(id, Map.of("note", NativeSql.of(expression, id + "1", id + "2")));
+                batch.addRow(id, Map.of("extra", new UpdateAssignments.IfNull(NativeSql.of("UPPER(?)", id + "3"))));
+                batch.addRow(id, Map.of("plain", id + "4"));
+            }
+            var request = batch.getSql();
+            String sql = request.getSql();
+            assertFalse(sql, sql.contains("CASE"));
+            assertTrue(sql, sql.contains("COALESCE(" + column + ", v.c0) + '?' + v.c1 /* ? */"));
+            assertTrue(sql, sql.contains("UPPER(v.c2)"));
+            assertTrue(sql, sql.contains("v.c3"));
+            assertArrayEquals(new Object[]{"a", "a1", "a2", "a3", "a4", "b", "b1", "b2", "b3", "b4"},
+                              request.getParameters());
+        }
+    }
+
+    @Test
+    public void nativeConstantsDoNotConsumeDerivedColumnsAndUnsafeTemplatesKeepCase() {
+        var batch = update(new PostgresqlSchemaMetadata("public"), Dialect.POSTGRES);
+        column(batch.getTable(), "extra", "extra", false);
+        for (String id : List.of("a", "b")) {
+            batch.addRow(id, Map.of("note", NativeSql.of("NULL"), "extra", id));
+        }
+        var request = batch.getSql();
+        assertTrue(request.getSql(), request.getSql().contains("FROM (VALUES"));
+        assertTrue(request.getSql(), request.getSql().contains("v.c0"));
+        assertFalse(request.getSql().contains("v.c1"));
+        assertArrayEquals(new Object[]{"a", "a", "b", "b"}, request.getParameters());
+        for (var fragment : List.of(NativeSql.of("ez_batch_update.note + ?", 1),
+                                    NativeSql.of("table1.note + ?", 1),
+                                    NativeSql.of("COALESCE(?, note)", (Object) null),
+                                    NativeSql.of("COALESCE(note, ?, ?)", 1),
+                                    NativeSql.of("(SELECT ?) ", 1))) {
+            batch.addRow("a", Map.of("note", fragment));
+            batch.addRow("b", Map.of("note", fragment));
+            assertTrue(batch.getSql().getSql().contains("CASE"));
+        }
+        batch.addRow("a", Map.of("note", NativeSql.of("UPPER(?)", "a")));
+        batch.addRow("b", Map.of("note", NativeSql.of("UPPER(?)", "b", "c")));
+        assertTrue(batch.getSql().getSql().contains("CASE"));
+        batch.addRow("b", Map.of("note", NativeSql.of("UPPER(?)", 1)));
+        assertTrue(batch.getSql().getSql().contains("CASE"));
+        batch.addRow("b", Map.of("note", NativeSql.of("LOWER(?)", "b")));
+        assertTrue(batch.getSql().getSql().contains("CASE"));
     }
 
     @Test
