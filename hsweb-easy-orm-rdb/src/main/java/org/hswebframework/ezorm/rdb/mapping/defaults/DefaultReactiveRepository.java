@@ -124,7 +124,8 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
                         }, 1)
                         .reduce(0, Math::addExact);
                 }
-                return Flux.fromIterable(BatchUpdate.groups(this, page, assignments))
+                return new BatchUpdateKeys(this, page).reactive()
+                    .flatMapIterable(keys -> BatchUpdate.groups(this, page, keys, assignments))
                     .concatMap(batch -> batch.executeBatch().reactive(), 1)
                     .reduce(0, Math::addExact);
             }).contextWrite(this::applyContext), 1)

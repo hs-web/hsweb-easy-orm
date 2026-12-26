@@ -3,6 +3,8 @@ package org.hswebframework.ezorm.rdb.operator.builder.fragments.update;
 import org.hswebframework.ezorm.core.param.TermType;
 import org.hswebframework.ezorm.rdb.executor.NullValue;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
+import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
+import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
@@ -11,6 +13,7 @@ import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
 import org.hswebframework.ezorm.rdb.utils.SqlUtils;
 
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -134,6 +137,19 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
             sql.add(from);
         }
         return sql;
+    }
+
+    /** 与连接更新使用相同的 VALUES 数据源，避免每个主键一个查询分支。 */
+    protected SqlRequest selectKeysFromValues(RDBTableMetadata table, RDBColumnMetadata key, List<?> ids, int offset) {
+        var sql = new BatchSqlFragments();
+        String name = "t." + key.getQuoteName();
+        sql.addSql("SELECT", name, "AS db_key, v.input_pos FROM", table.getFullName(), "AS t JOIN (VALUES");
+        for (int i = 0; i < ids.size(); i++) {
+            if (i != 0) sql.add(SqlFragments.COMMA);
+            sql.addSql("(").addValue(SqlFragments.encodeValue(key, ids.get(i)))
+                .addSql(",", String.valueOf(offset + i), ")");
+        }
+        return sql.addSql(") AS v(k, input_pos) ON", name, "= v.k").toRequest();
     }
 
     protected SqlFragments values(BatchUpdateOperator batch, Set<Object> ids) {

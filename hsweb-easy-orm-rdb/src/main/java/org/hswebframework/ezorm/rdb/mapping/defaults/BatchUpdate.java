@@ -50,19 +50,18 @@ final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
         return (K) id;
     }
 
-    static <E> List<BatchUpdate<E>> groups(DefaultRepository<E> repository, List<E> page,
-                                           BiConsumer<E, UpdateRow<E>> assignments) {
+    static <E> List<BatchUpdate<E>> groups(DefaultRepository<E> repository, List<E> inputs,
+                                            BatchUpdateKeys keys, BiConsumer<E, UpdateRow<E>> assignments) {
         var table = repository.getTable();
-        var primary = table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).toList();
-        if (primary.size() != 1) throw new IllegalArgumentException("Batch update requires one primary key");
-        var key = primary.get(0);
+        var key = keys.column;
         var batches = new ArrayList<BatchUpdate<E>>();
         var groups = new LinkedHashMap<Set<String>, BatchUpdate<E>>();
         var seen = new HashSet<>();
-        for (E entity : page) {
-            Object id = id(repository, entity);
+        for (int i = 0; i < inputs.size(); i++) {
+            E entity = inputs.get(i);
+            Object id = keys.get(i);
             // 重复主键开启下一轮，禁止跨轮重排或合并写入。
-            if (!seen.add(id)) {
+            if (id != null && !seen.add(id)) {
                 groups.clear();
                 seen.clear();
                 seen.add(id);
@@ -76,6 +75,7 @@ final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
             });
             if (assignments != null) assignments.accept(entity, new UpdateRow<>(repository.mapping, row::put));
             if (row.isEmpty()) throw new IllegalArgumentException("No columns are updated");
+            if (id == null) continue;
             var batch = groups.computeIfAbsent(row.keySet(), ignored -> {
                 var group = new BatchUpdate<>(repository, key, new ArrayList<>());
                 batches.add(group);
@@ -105,16 +105,19 @@ final class BatchUpdate<E> extends DefaultUpdate<E, BatchUpdate<E>> {
     private Map<String, Object> valuesFor(Object row) {
         Object id = PropertyUtils.getProperty(row, keyProperty, mapping).orElseThrow();
         var values = Objects.requireNonNull(rows.get(id), "Unknown update key");
+        return effectiveValues(values);
+    }
+
+    private Map<String, Object> effectiveValues(Map<String, Object> values) {
         tempInstance.forEach(values::putIfAbsent);
+        values.keySet().removeAll(excludes);
         return values;
     }
 
     UpdateResultOperator executeBatch() {
         return doExecute(() -> {
-            rows.forEach((id, row) -> {
-                tempInstance.forEach(row::putIfAbsent);
-                batch.addRow(id, row);
-            });
+            operator.removeColumns(excludes.toArray(String[]::new));
+            rows.forEach((id, row) -> batch.addRow(id, effectiveValues(row)));
             prepareWhere();
             return batch.execute();
         });
