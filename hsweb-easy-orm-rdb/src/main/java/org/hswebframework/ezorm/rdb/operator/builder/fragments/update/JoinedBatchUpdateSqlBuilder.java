@@ -6,6 +6,7 @@ import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.ValuesTable;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.operator.dml.update.BatchUpdateOperator;
@@ -141,28 +142,24 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
 
     /** 与连接更新使用相同的 VALUES 数据源，避免每个主键一个查询分支。 */
     protected SqlRequest selectKeysFromValues(RDBTableMetadata table, RDBColumnMetadata key, List<?> ids, int offset) {
-        var sql = new BatchSqlFragments();
-        String name = "t." + key.getQuoteName();
-        sql.addSql("SELECT", name, "AS db_key, v.input_pos FROM", table.getFullName(), "AS t JOIN (VALUES");
-        for (int i = 0; i < ids.size(); i++) {
-            if (i != 0) sql.add(SqlFragments.COMMA);
-            sql.addSql("(").addValue(SqlFragments.encodeValue(key, ids.get(i)))
-                .addSql(",", String.valueOf(offset + i), ")");
+        var rows = new ValuesTable();
+        for (Object id : ids) {
+            rows.nextRow().addValue(SqlFragments.encodeValue(key, id))
+                .addSql(",", String.valueOf(offset++));
         }
-        return sql.addSql(") AS v(k, input_pos) ON", name, "= v.k").toRequest();
+        String name = "t." + key.getQuoteName();
+        return new BatchSqlFragments()
+            .addSql("SELECT", name, "AS db_key, v.input_pos FROM", table.getFullName(), "AS t JOIN")
+            .add(rows.build()).addSql("AS v(k, input_pos) ON", name, "= v.k").toRequest();
     }
 
     protected SqlFragments values(BatchUpdateOperator batch, Set<Object> ids) {
-        var sql = new BatchSqlFragments();
-        sql.addSql("(VALUES");
-        int width = -1;
-        for (var id : ids) {
-            if (width >= 0) sql.add(SqlFragments.COMMA);
-            sql.addSql("(");
-            width = appendRow(sql, batch, id, false);
-            sql.addSql(")");
+        var rows = new ValuesTable();
+        int width = 0;
+        for (Object id : ids) {
+            width = appendRow(rows.nextRow(), batch, id, false);
         }
-        sql.addSql(") AS v(k");
+        var sql = rows.build().addSql("AS v(k");
         for (int i = 0; i < width; i++) sql.addSql(", c" + i);
         sql.addSql(")");
         return sql;

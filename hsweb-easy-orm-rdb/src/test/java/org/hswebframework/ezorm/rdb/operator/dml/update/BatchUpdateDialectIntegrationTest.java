@@ -25,6 +25,7 @@ import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.BatchUpdateSqlBuilder;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.DefaultBatchUpdateSqlBuilder;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
@@ -281,6 +282,18 @@ public class BatchUpdateDialectIntegrationTest {
                     for (int size : new int[]{1_000, 10_000}) {
                         verifyBatches(connection, repository, updates, reads, nativeSql, size, snapshot);
                         assertEquals(snapshot ? size / 200 * 8 : 0, events.size());
+                        if (snapshot && dialect == Dialect.MSSQL) {
+                            assertTrue(reads.stream().allMatch(query ->
+                                query.contains("IN (SELECT v.k FROM (VALUES") &&
+                                    query.chars().filter(ch -> ch == '?').count() == 200));
+                            if (size == 10_000) {
+                                var ids = java.util.stream.IntStream.range(5000, 5200).mapToObj(i -> "row" + i).toList();
+                                assertEquals(ids.size(), repository.createQuery().where().in("id", ids).fetch().size());
+                                String ordinary = reads.get(reads.size() - 1);
+                                assertFalse(ordinary.contains("VALUES"));
+                                SqlServerSnapshotPlan.compare(connection, ids, ordinary, reads.get(0));
+                            }
+                        }
                         connection.rollback();
                         events.clear();
                         updates.clear();
@@ -338,6 +351,16 @@ public class BatchUpdateDialectIntegrationTest {
                 boolean sameKey;
                 try (var result = sql.executeQuery("SELECT id FROM ez_batch_events WHERE id = 'A'")) {
                     sameKey = result.next();
+                }
+                if (dialect == Dialect.MSSQL) {
+                    var builder = table.findFeatureNow(BatchUpdateSqlBuilder.ID);
+                    var key = table.getColumn("id").orElseThrow();
+                    var term = builder.snapshotTerm(key, List.of("a", "a", "A", "missing", "b"));
+                    var matches = repository.createQuery().accept(term).and("id", "a").fetch();
+                    assertEquals(1, matches.size());
+                    assertEquals("a", matches.get(0).rowId);
+                    assertEquals(1, repository.createQuery().accept(builder.snapshotTerm(key, List.of("a"))).fetch().size());
+                    assertFalse(reads.get(reads.size() - 1).contains("VALUES"));
                 }
                 if (sameKey) {
                     table.addFeature((EventListener) (type, context) -> {

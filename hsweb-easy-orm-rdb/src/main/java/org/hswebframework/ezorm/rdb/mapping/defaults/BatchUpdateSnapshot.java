@@ -1,5 +1,6 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
+import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.rdb.codec.ClobValueCodec;
 import org.hswebframework.ezorm.rdb.codec.NumberValueCodec;
 import org.hswebframework.ezorm.rdb.events.EventListener;
@@ -23,6 +24,7 @@ final class BatchUpdateSnapshot {
     private final List<Object> ids;
     private final Object[] matches;
     private final boolean fetchRows;
+    private final BatchUpdateSqlBuilder builder;
     private final int limit;
     private final Map<Object, Object> before = new LinkedHashMap<>();
 
@@ -31,7 +33,8 @@ final class BatchUpdateSnapshot {
         var primary = table.getColumns().stream().filter(RDBColumnMetadata::isPrimaryKey).toList();
         if (primary.size() != 1) throw new IllegalArgumentException("Batch update requires one primary key");
         column = primary.get(0);
-        limit = table.findFeatureNow(BatchUpdateSqlBuilder.ID).maxParameters();
+        builder = table.findFeatureNow(BatchUpdateSqlBuilder.ID);
+        limit = builder.maxParameters();
         if (limit < 1) throw new IllegalArgumentException("Invalid batch parameter limit: " + limit);
         ids = rows.stream().map(row -> BatchUpdate.<E, Object>id(repository, row)).toList();
         var listener = table.findFeature(EventListener.ID).orElse(null);
@@ -74,7 +77,7 @@ final class BatchUpdateSnapshot {
         var snapshot = new BatchUpdateSnapshot(repository, page);
         if (snapshot.fetchRows) {
             for (var ids : snapshot.pages()) {
-                var rows = repository.createQuery().where().in(snapshot.column.getName(), ids).fetch();
+                var rows = repository.createQuery().accept(snapshot.snapshotTerm(ids)).fetch();
                 snapshot.capture(repository, rows);
             }
         }
@@ -89,7 +92,7 @@ final class BatchUpdateSnapshot {
         var snapshot = new BatchUpdateSnapshot(repository, page);
         Mono<Void> load = snapshot.fetchRows
             ? Flux.fromIterable(snapshot.pages())
-                .concatMap(ids -> repository.createQuery().where().in(snapshot.column.getName(), ids).fetch()
+                .concatMap(ids -> repository.createQuery().accept(snapshot.snapshotTerm(ids)).fetch()
                     .collectList().doOnNext(rows -> snapshot.capture(repository, rows)), 1).then()
             : Mono.empty();
         return load.thenMany(Flux.defer(() -> Flux.fromIterable(snapshot.lookups())))
@@ -101,6 +104,10 @@ final class BatchUpdateSnapshot {
 
     private <E> void capture(DefaultRepository<E> repository, List<E> rows) {
         for (E row : rows) before.put(BatchUpdate.id(repository, row), row);
+    }
+
+    private Term snapshotTerm(List<?> keys) {
+        return builder.snapshotTerm(column, keys);
     }
 
     private List<List<Object>> pages() {
@@ -118,7 +125,6 @@ final class BatchUpdateSnapshot {
             ids.toArray(matches);
             return List.of();
         }
-        var builder = table.findFeatureNow(BatchUpdateSqlBuilder.ID);
         var requests = new ArrayList<SqlRequest>();
         int offset = 0;
         for (var page : pages()) {
