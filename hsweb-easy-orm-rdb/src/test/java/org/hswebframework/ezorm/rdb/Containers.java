@@ -61,11 +61,12 @@ public class Containers {
     }
 
     public static GenericContainer<?> newMSSQL() {
-        return new GenericContainer<>(DockerImageName.parse("mcr.microsoft.com/mssql/server:2017-latest-ubuntu"))
+        return new GenericContainer<>(DockerImageName.parse(System.getProperty("test.mssql.image",
+                "mcr.microsoft.com/mssql/server:2017-latest-ubuntu")))
                 .withEnv("TZ", "Asia/Shanghai")
                 .withEnv("SA_PASSWORD","ezorm@PasswOrd")
                 .withEnv("ACCEPT_EULA","y")
-                .withEnv("MSSQL_PID","Enterprise")
+                .withEnv("MSSQL_PID","Developer")
                 .withExposedPorts(1433)
                 .waitingFor(Wait.forLogMessage(".*Service Broker manager has started.*",1).withStartupTimeout(Duration.ofMinutes(2)));
     }

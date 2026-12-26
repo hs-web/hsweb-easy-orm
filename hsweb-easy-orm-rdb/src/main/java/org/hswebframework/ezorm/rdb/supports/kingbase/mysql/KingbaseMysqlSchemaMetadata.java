@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.rdb.codec.EnumValueCodec;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.CompositeExceptionTranslation;
+import org.hswebframework.ezorm.rdb.supports.mysql.MysqlBatchUpdateSqlBuilder;
 import org.hswebframework.ezorm.rdb.supports.mysql.MysqlEnumInFragmentBuilder;
 import org.hswebframework.ezorm.rdb.supports.mysql.MysqlIndexMetadataParser;
 import org.hswebframework.ezorm.rdb.supports.mysql.MysqlJsonTermFragmentBuilder;
@@ -38,6 +39,7 @@ public class KingbaseMysqlSchemaMetadata extends RDBSchemaMetadata {
 
         // 分页器 - 复用 MySQL 的 LIMIT ?,? 语法
         addFeature(new MysqlPaginator());
+        addFeature(new MysqlBatchUpdateSqlBuilder());
 
         // 元数据解析器
         addFeature(new KingbaseMysqlTableMetadataParser(this));

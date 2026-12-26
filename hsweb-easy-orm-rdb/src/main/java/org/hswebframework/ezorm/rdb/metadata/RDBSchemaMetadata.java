@@ -5,6 +5,7 @@ import org.hswebframework.ezorm.core.meta.ObjectMetadata;
 import org.hswebframework.ezorm.core.meta.ObjectType;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.builder.DefaultQuerySqlBuilder;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.DefaultBatchUpdateSqlBuilder;
 import org.hswebframework.ezorm.rdb.operator.dml.update.DefaultReactiveConditionalUpdateReturning;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NotFillOrNullFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.ddl.CommonAlterTableSqlBuilder;
@@ -32,6 +33,7 @@ public class RDBSchemaMetadata extends AbstractSchemaMetadata {
             //查询
             addFeature(DefaultQuerySqlBuilder.of(this));
             addFeature(new DefaultReactiveConditionalUpdateReturning());
+            addFeature(new DefaultBatchUpdateSqlBuilder());
 
 
             /* 通用查询条件 */

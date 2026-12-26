@@ -607,6 +607,14 @@ public class ReactiveExecutionExtensionTest {
         assertEquals(Integer.valueOf(1), update.block());
         assertEquals(2, calls.get());
         assertEquals("one", repository.findById("1").block().getName());
+
+        // 拦截器仍须逐行收到表达式，不能改走绕过拦截器的批量执行器。
+        var changes = List.of(entity("1", "ignored"), entity("2", "ignored"));
+        assertEquals(Integer.valueOf(2), repository.updateById(changes, (row, set) ->
+            set.setIfNull(TestEntity::getName, "default").setNull(TestEntity::getCreateTime)).block());
+        assertEquals(4, calls.get());
+        assertEquals("one", repository.findById("1").block().getName());
+        assertEquals("two", repository.findById("2").block().getName());
     }
 
     @Test

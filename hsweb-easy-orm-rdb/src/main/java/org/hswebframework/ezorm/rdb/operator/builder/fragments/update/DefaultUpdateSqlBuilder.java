@@ -82,20 +82,30 @@ public class DefaultUpdateSqlBuilder extends AbstractTermsFragmentBuilder<Update
             if (column.getFunction() != null) {
                 fragments.add(metadata.findFeatureNow(createFeatureId(column.getFunction()))
                     .create(metadata.getName(), metadata, column));
-            } else if (value instanceof UpdateAssignments.IfNull init) {
-                fragments.addSql("COALESCE(", name, ",")
-                         .addValue(SqlFragments.encodeValue(metadata, init.value()))
-                         .addSql(")");
-            } else if (value instanceof UpdateAssignments.Increment add) {
-                fragments.addSql(name, "+").addValue(SqlFragments.encodeValue(metadata, add.delta()));
             } else {
-                fragments.addValue(SqlFragments.encodeValue(metadata, value));
+                appendValue(fragments, metadata, value, name, null);
             }
         }
         if (index == 0) {
             throw new UnsupportedOperationException("No columns are updated");
         }
         return fragments;
+    }
+
+    /** 赋值右侧的列运算只在目标表上执行。连接更新从派生表取操作数，其余路径绑定列值。 */
+    static void appendValue(BatchSqlFragments sql, RDBColumnMetadata column, Object value,
+                            String target, String source) {
+        if (value instanceof UpdateAssignments.IfNull) {
+            sql.addSql("COALESCE(", target, ",");
+        } else if (value instanceof UpdateAssignments.Increment) {
+            sql.addSql(target, "+");
+        }
+        if (source == null) {
+            sql.addValue(SqlFragments.encodeValue(column, UpdateAssignments.operand(value)));
+        } else {
+            sql.addSql(source);
+        }
+        if (value instanceof UpdateAssignments.IfNull) sql.addSql(")");
     }
 
     @Override

@@ -32,6 +32,18 @@ public class DefaultUpsertOperator extends UpsertOperator {
     }
 
     @Override
+    public UpsertOperator copyOptions() {
+        var copy = of(table);
+        copy.ignoreUpdateColumns.addAll(ignoreUpdateColumns);
+        copy.parameter.getWhere().addAll(parameter.getWhere());
+        copy.parameter.setDoNothingOnConflict(parameter.isDoNothingOnConflict());
+        copy.parameter.setNativeConflict(parameter.isNativeConflict());
+        copy.parameter.setUpdateNulls(parameter.isUpdateNulls());
+        copy.parameter.getUpdateOrder().addAll(parameter.getUpdateOrder());
+        return copy;
+    }
+
+    @Override
     public UpsertOperator ignoreUpdate(String... columns) {
         if (columns == null || columns.length == 0) {
             return this;

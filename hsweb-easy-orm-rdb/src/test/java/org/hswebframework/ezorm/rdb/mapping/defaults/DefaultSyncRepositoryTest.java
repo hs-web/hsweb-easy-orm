@@ -148,4 +148,41 @@ public class DefaultSyncRepositoryTest {
     }
 
 
+    @Test
+    public void batchUpdatesOnlyMatchedRowsAndSubmittedColumns() {
+        for (String id : java.util.List.of("batch-a", "batch-b", "batch-c")) {
+            TestEntity row = new TestEntity();
+            row.setId(id);
+            row.setName("initial");
+            row.setState((byte) 1);
+            repository.insert(row);
+        }
+        TestEntity first = new TestEntity();
+        first.setName("one's");
+        TestEntity second = new TestEntity();
+        second.setName("two");
+        TestEntity third = new TestEntity();
+        third.setState((byte) 2);
+        first.setId("batch-a");
+        second.setId("batch-b");
+        third.setId("batch-c");
+        TestEntity absent = new TestEntity();
+        absent.setId("absent");
+        absent.setName("missing");
+        var changes = java.util.List.of(first, second, third, absent);
+        int count = repository.updateById(changes);
+        Assert.assertEquals(3, count);
+        Assert.assertEquals("one's", repository.findById("batch-a").orElseThrow().getName());
+        Assert.assertEquals("two", repository.findById("batch-b").orElseThrow().getName());
+        Assert.assertEquals(Byte.valueOf((byte) 1), repository.findById("batch-b").orElseThrow().getState());
+        Assert.assertEquals("initial", repository.findById("batch-c").orElseThrow().getName());
+        Assert.assertEquals(Byte.valueOf((byte) 2), repository.findById("batch-c").orElseThrow().getState());
+        Assert.assertTrue(repository.findById("absent").isEmpty());
+        Assert.assertEquals(0, (int) repository.updateById(java.util.List.of()));
+        Assert.assertThrows(IllegalArgumentException.class,
+            () -> repository.updateById(java.util.List.of(new TestEntity())));
+        second.setId(first.getId());
+        Assert.assertEquals(2, (int) repository.updateById(java.util.List.of(first, second)));
+        Assert.assertEquals("two", repository.findById(first.getId()).orElseThrow().getName());
+    }
 }

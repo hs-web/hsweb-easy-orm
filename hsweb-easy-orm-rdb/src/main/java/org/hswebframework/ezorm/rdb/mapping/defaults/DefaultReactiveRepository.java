@@ -12,6 +12,7 @@ import org.hswebframework.ezorm.rdb.mapping.ReactiveRepository;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveUpdate;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionContext;
 import org.hswebframework.ezorm.rdb.mapping.ReactiveCrudExecutionInterceptor;
+import org.hswebframework.ezorm.rdb.mapping.UpdateRow;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.DatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
@@ -27,6 +28,7 @@ import reactor.util.context.Context;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -98,6 +100,36 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
                    .filter(CollectionUtils::isNotEmpty)
                    .flatMap(list -> createDelete().where().in(getIdColumn(), list).execute())
                    .defaultIfEmpty(0);
+    }
+
+    @Override
+    public Mono<Integer> updateById(Publisher<E> data) {
+        return updateById(data, null);
+    }
+
+    @Override
+    public Mono<Integer> updateById(Publisher<E> data, BiConsumer<E, UpdateRow<E>> assignments) {
+        return Flux.from(data)
+            .buffer(BatchUpdate.MAX_ROWS)
+            .concatMap(page -> Mono.defer(() -> {
+                // 单行拦截器可能负责虚拟列或替代写入，不可绕过。
+                if (getTable().getFeature(ReactiveCrudExecutionInterceptor.ID).isPresent()) {
+                    return Flux.fromIterable(page)
+                        .concatMap(row -> {
+                            K id = BatchUpdate.id(this, row);
+                            if (assignments == null) return updateById(id, row);
+                            var update = createUpdate().where(getIdColumn(), id).set(row);
+                            assignments.accept(row, new UpdateRow<>(mapping, update::set));
+                            return update.execute();
+                        }, 1)
+                        .reduce(0, Math::addExact);
+                }
+                return BatchUpdateSnapshot.reactive(this, page)
+                    .flatMapIterable(keys -> BatchUpdate.groups(this, page, keys, assignments))
+                    .concatMap(batch -> batch.executeBatch().reactive(), 1)
+                    .reduce(0, Math::addExact);
+            }).contextWrite(this::applyContext), 1)
+            .reduce(0, Math::addExact);
     }
 
     @Override

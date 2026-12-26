@@ -246,4 +246,58 @@ public class DefaultReactiveRepositoryTest {
 
 
     }
+    @Test
+    public void batchUpdatesOnlyMatchedRowsAndSubmittedColumns() {
+        for (String id : java.util.List.of("batch-a", "batch-b", "batch-c")) {
+            TestEntity row = new TestEntity();
+            row.setId(id);
+            row.setName("initial");
+            row.setState((byte) 1);
+            reactiveRepository.insert(row).block();
+        }
+        TestEntity first = new TestEntity();
+        first.setName("one's");
+        TestEntity second = new TestEntity();
+        second.setName("two");
+        TestEntity third = new TestEntity();
+        third.setState((byte) 2);
+        first.setId("batch-a");
+        second.setId("batch-b");
+        third.setId("batch-c");
+        TestEntity absent = new TestEntity();
+        absent.setId("absent");
+        absent.setName("missing");
+        var changes = java.util.List.of(first, second, third, absent);
+        var writes = reactiveRepository.updateById(reactor.core.publisher.Flux.deferContextual(ctx -> {
+            Assert.assertEquals("caller", ctx.get("origin"));
+            return reactor.core.publisher.Flux.fromIterable(changes);
+        }));
+        Assert.assertEquals("initial", reactiveRepository.findById("batch-a").block().getName());
+        for (int i = 0; i < 2; i++) {
+            Assert.assertEquals(3, (int) writes.contextWrite(ctx -> ctx.put("origin", "caller")).block());
+        }
+        Assert.assertEquals("one's", reactiveRepository.findById("batch-a").block().getName());
+        Assert.assertEquals("two", reactiveRepository.findById("batch-b").block().getName());
+        Assert.assertEquals(Byte.valueOf((byte) 1), reactiveRepository.findById("batch-b").block().getState());
+        Assert.assertEquals("initial", reactiveRepository.findById("batch-c").block().getName());
+        Assert.assertEquals(Byte.valueOf((byte) 2), reactiveRepository.findById("batch-c").block().getState());
+        Assert.assertNull(reactiveRepository.findById("absent").block());
+        Assert.assertEquals(0, (int) reactiveRepository.updateById(java.util.List.of()).block());
+        Assert.assertThrows(IllegalArgumentException.class,
+            () -> reactiveRepository.updateById(java.util.List.of(new TestEntity())).block());
+        var increments = reactiveRepository.updateById(reactor.core.publisher.Flux.just(first, second),
+            (row, set) -> set.increment(TestEntity::getState, 2).setNull(TestEntity::getName));
+        for (int i = 1; i <= 2; i++) {
+            Assert.assertEquals(2, (int) increments.block());
+            var result = reactiveRepository.findById(first.getId()).block();
+            Assert.assertNull(result.getName());
+            Assert.assertEquals(Byte.valueOf((byte) (1 + 2 * i)), result.getState());
+        }
+        Assert.assertEquals(2, (int) reactiveRepository.updateById(java.util.List.of(first, second),
+            (row, set) -> set.setIfNull(TestEntity::getName, row.getId())).block());
+        Assert.assertEquals(first.getId(), reactiveRepository.findById(first.getId()).block().getName());
+        second.setId(first.getId());
+        Assert.assertEquals(2, (int) reactiveRepository.updateById(java.util.List.of(first, second)).block());
+        Assert.assertEquals("two", reactiveRepository.findById(first.getId()).block().getName());
+    }
 }

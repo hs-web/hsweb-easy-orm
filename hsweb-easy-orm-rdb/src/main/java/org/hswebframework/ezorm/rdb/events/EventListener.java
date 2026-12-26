@@ -27,6 +27,11 @@ public interface EventListener extends Feature {
 
     FeatureId<EventListener> ID = FeatureId.of(ID_VALUE);
 
+    /** 仅当批量修改需要旧实体时请求快照。普通映射监听器默认只需主键。 */
+    default boolean requiresBatchUpdateSnapshot(Class<?> entityType) {
+        return false;
+    }
+
     void onEvent(EventType type, EventContext context);
 
 }

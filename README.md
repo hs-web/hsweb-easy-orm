@@ -7,6 +7,31 @@
 
 # 场景
 
+## 按主键批量更新
+
+同步和响应式仓储都支持 `updateById(Collection<T>)`，响应式仓储还可传入逐个发出实体的 `Publisher<T>`。原有 `updateById(id, data)` 保持不变。默认实现通过实体映射读取主键，无需调用方构造键值对。空输入返回零，缺少主键值时拒绝该批，重复主键依次更新。非空可更新属性参与写入，主键、未提交属性和不可更新列保持原值。缺失行不会新增。返回值沿用驱动报告的更新数，驱动可能只统计值发生变化的行。调用方需要原子性时使用同一事务。
+
+映射监听器可通过 `EventListener.requiresBatchUpdateSnapshot` 请求批量修改前的旧实体，默认关闭。仓储按页使用普通实体查询的 `IN` 条件加载旧行，主键全部精确命中时直接用它们确定更新目标。首个分组可通过 `MappingContextKeys.BATCH_UPDATE_SNAPSHOT` 获取快照提供者。附加过滤条件、快照不完整或已执行过其他分组时，监听器应按实际条件重新查旧值。快照不跨订阅或批次共享。
+
+未请求快照或主键无法精确匹配时，`BatchUpdateSqlBuilder.selectKeys` 只加载持久主键及对应输入位置，比较规则由数据库目标列决定。无映射监听器时，单个输入、同类型标准整数主键或显式声明精确比较且无转换的变长字符串主键可直接写入。普通字符串、自定义编码或字典转换仍按列匹配。重复目标依次执行，调用方主键不变。查询和写入均遵循方言参数限制。更新监听器调用 `excludes` 时，逐行赋值、表达式和公共补列同时遵循列排除规则。
+
+默认映射仓储还支持 `updateById(rows, (row, set) -> ...)`。回调为每行追加赋值，最后一次显式赋值覆盖实体中的同名属性。实体属性或 `set` 传入 Java `null` 表示省略，清空列请调用 `setNull`。例如每行只提供主键，再按需指定更新列。
+
+```java
+repository.updateById(rows, (row, set) -> set
+    .increment(Counter::getCount, 1)
+    .setIfNull(Counter::getName, row.getId())
+    .setNull(Counter::getNote));
+```
+
+普通更新和批量更新使用相同的列编码和赋值规则。`increment` 在数据库中按当前值累加，空值加数仍为空。`setIfNull` 仅在当前值为空时写入。`set` 和 `setIfNull` 都可以接收 `NativeSql`，例如 `set.set("amount", NativeSql.of("amount + ?", delta))`。SQL 片段由应用提供，值通过参数传入。批量入口仍拒绝嵌套赋值指令及对主键或只读列的显式赋值。响应式回调在每次订阅中执行。独立实现仓储接口的扩展需实现新重载才能接受逐行赋值，原有重载的委托方式不变。
+
+默认关系型仓储要求单列主键。按更新列集合分组，响应式写入有界缓冲并串行执行。Prepare 完成后按实际绑定参数量拆分 SQL，方言可覆盖 `maxParameters()`。物理拆分不重复发布事件。由 `BatchUpdateSqlBuilder` 生成每批 SQL。PostgreSQL 和 openGauss 使用 `UPDATE ... FROM (VALUES ...)`，SQL Server 使用 `UPDATE ... FROM ... JOIN (VALUES ...)`，MySQL 5.7、8 和 KingbaseES MySQL 兼容模式使用 `UPDATE ... JOIN (SELECT ... UNION ALL ...)`。Oracle 仅生成 `MERGE ... WHEN MATCHED THEN UPDATE`，使用 `FROM DUAL` 构造数据源，跳过不存在的主键。H2 和未注册专用实现的方言默认使用参数化 `CASE` 与 `IN`。可在 Schema 或表上注册同一 Feature 扩展方言。
+
+原生连接要求各行更新列一致、同一列的操作一致，且唯一条件为原始主键集合。同一列各行的 `NativeSql` 文本、参数个数与对应的绑定类型一致时，可复用同一个 SET 表达式。每个占位符对应派生表中的一列，参数按原顺序逐行绑定。表达式仍在目标行上计算，支持直接赋值和 `setIfNull`。同列混合操作、不同 SQL 文本、占位符不匹配、无类型的空参数或存在表名及别名歧义时，保留逐行 CASE。按最终参数总数拆批。原生表达式须符合当前方言的标量表达式语法。Oracle 的 LOB 列不参与 `UNION ALL`，相关批次使用通用更新。监听器追加条件、额外赋值或只为部分行补列时，该批复用普通 UPDATE 的条件和参数化 `CASE` 赋值。映射事件按批发布，监听器可通过 `MappingContextKeys.BATCH_UPDATE_VALUES` 对应的函数按旧行获取可编辑赋值，不依赖查询结果顺序。自定义仓储的默认方法按 `id` 属性委托已有的单行更新，使用其他键名且不继承默认映射仓储时需覆盖批量入口。配置专用响应式 CRUD 拦截器的表保留单行执行，以保留虚拟列及替代写入逻辑。
+
+`save` 仍是新增或更新。运行时默认值按行回填，按需要忽略的更新列分组，保留显式提交的同列值和整个保存操作的事件边界。自定义 Upsert 操作器遇到混合默认值时需通过 `copyOptions()` 复制冲突策略和过滤条件。
+
 ## 数据库时间
 
 `ReactiveDatabaseTime.currentTimeMillis(repository)` 每次订阅时从仓储绑定的表、Schema 或数据库查找时钟 Feature，使用当前执行器读取 Unix 毫秒。在等待行锁的操作中，应在取得锁后再取时。它不保证单调性，读取时间和修改数据仍需调用方保证并发安全。

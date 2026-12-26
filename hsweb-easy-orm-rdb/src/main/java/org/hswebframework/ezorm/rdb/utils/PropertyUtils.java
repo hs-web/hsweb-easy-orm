@@ -10,6 +10,13 @@ import java.util.Optional;
 
 public class PropertyUtils {
 
+    /** 没有映射元数据的自定义仓储默认沿用 id 属性约定。 */
+    @SuppressWarnings("unchecked")
+    public static <K> K requireId(Object entity) {
+        return (K) GlobalConfig.getPropertyOperator().getProperty(entity, "id")
+            .orElseThrow(() -> new IllegalArgumentException("Missing id for update"));
+    }
+
     public static Optional<Object> getProperty(Object entity, String property, EntityColumnMapping mapping) {
         ObjectPropertyOperator opt = GlobalConfig.getPropertyOperator();
         if (entity instanceof Extendable && isExtendableColumn(property, mapping)) {

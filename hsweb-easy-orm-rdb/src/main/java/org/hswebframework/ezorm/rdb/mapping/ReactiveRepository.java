@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.mapping.defaults.SaveResult;
+import org.hswebframework.ezorm.rdb.utils.PropertyUtils;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
@@ -15,6 +16,7 @@ import reactor.core.publisher.Mono;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * 响应式仓库接口
@@ -184,6 +186,29 @@ public interface ReactiveRepository<T, K> {
      * @return 异步保存结果
      */
     Mono<Integer> updateById(K id, Mono<T> data);
+
+    /**
+     * 按主键批量更新非空属性。不插入缺失行，返回实际更新数，由调用方管理事务。
+     * 默认委托原单行入口，支持自定义仓储。
+     */
+    default Mono<Integer> updateById(Publisher<T> data) {
+        return Flux.from(data)
+            .concatMap(row -> updateById(PropertyUtils.requireId(row), row), 1)
+            .reduce(0, Math::addExact);
+    }
+
+    default Mono<Integer> updateById(Collection<T> data) {
+        return updateById(Flux.fromIterable(data));
+    }
+
+    /** 在各实体非空属性的基础上指定逐行赋值。回调在订阅时同步执行。 */
+    default Mono<Integer> updateById(Publisher<T> data, BiConsumer<T, UpdateRow<T>> assignments) {
+        return Mono.error(new UnsupportedOperationException("Repository does not support row assignments"));
+    }
+
+    default Mono<Integer> updateById(Collection<T> data, BiConsumer<T, UpdateRow<T>> assignments) {
+        return updateById(Flux.fromIterable(data), assignments);
+    }
 
     /**
      * 根据数据流新增数据

@@ -1,5 +1,7 @@
 package org.hswebframework.ezorm.rdb.operator.dml.update;
 
+import org.hswebframework.ezorm.rdb.executor.NullValue;
+
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.function.UnaryOperator;
@@ -17,6 +19,22 @@ public interface UpdateAssignments<SELF> {
     /** 原子地将当前列增加指定值。 */
     default SELF increment(String column, Number delta) {
         return set(column, delta == null ? null : new Increment(delta));
+    }
+
+    /** 普通赋值、按主键连接和 CASE 共用同一操作数。 */
+    static Object operand(Object value) {
+        if (value instanceof IfNull init) return init.value();
+        if (value instanceof Increment add) return add.delta();
+        return value;
+    }
+
+    /** 内置运算只接受标量或原生 SQL 作为操作数，不能嵌套另一条赋值指令。 */
+    static void checkBatchValue(Object value) {
+        Object operand = operand(value);
+        if (operand instanceof Expression || operand == null
+            || value instanceof IfNull && operand instanceof NullValue) {
+            throw new IllegalArgumentException("Batch expressions require a non-null scalar or SQL expression");
+        }
     }
 
     /** 按读取的旧值计算事件中的预期值。实际更新仍须将表达式交给数据库执行。 */

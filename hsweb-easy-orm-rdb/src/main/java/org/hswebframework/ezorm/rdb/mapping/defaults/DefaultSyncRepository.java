@@ -7,6 +7,7 @@ import org.hswebframework.ezorm.rdb.mapping.SyncDelete;
 import org.hswebframework.ezorm.rdb.mapping.SyncQuery;
 import org.hswebframework.ezorm.rdb.mapping.SyncRepository;
 import org.hswebframework.ezorm.rdb.mapping.SyncUpdate;
+import org.hswebframework.ezorm.rdb.mapping.UpdateRow;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.DatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
@@ -15,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import reactor.util.context.Context;
 
 import java.util.*;
+import java.util.function.BiConsumer;
 import java.util.function.Supplier;
 
 public class DefaultSyncRepository<E, K> extends DefaultRepository<E> implements SyncRepository<E, K> {
@@ -58,6 +60,28 @@ public class DefaultSyncRepository<E, K> extends DefaultRepository<E> implements
             .doInContext(context, () -> createDelete()
                 .where().in(getIdColumn(), idList)
                 .execute());
+    }
+
+    @Override
+    public int updateById(Collection<E> data) {
+        return updateById(data, null);
+    }
+
+    @Override
+    public int updateById(Collection<E> data, BiConsumer<E, UpdateRow<E>> assignments) {
+        return ContextHolder.doInContext(context, () -> {
+            int count = 0;
+            var iterator = data.iterator();
+            while (iterator.hasNext()) {
+                var page = new ArrayList<E>(BatchUpdate.MAX_ROWS);
+                while (iterator.hasNext() && page.size() < BatchUpdate.MAX_ROWS) page.add(iterator.next());
+                var keys = BatchUpdateSnapshot.sync(this, page);
+                for (var batch : BatchUpdate.groups(this, page, keys, assignments)) {
+                    count = Math.addExact(count, batch.executeBatch().sync());
+                }
+            }
+            return count;
+        });
     }
 
     @Override
