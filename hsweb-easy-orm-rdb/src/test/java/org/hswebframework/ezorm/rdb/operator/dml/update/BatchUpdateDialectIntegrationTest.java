@@ -25,7 +25,6 @@ import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
-import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.BatchUpdateSqlBuilder;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.DefaultBatchUpdateSqlBuilder;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
@@ -53,6 +52,7 @@ import javax.persistence.Id;
 import javax.persistence.Table;
 import java.sql.Connection;
 import java.sql.DriverManager;
+import java.sql.JDBCType;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -65,6 +65,8 @@ import java.util.function.Supplier;
 import static org.junit.Assert.*;
 
 public class BatchUpdateDialectIntegrationTest {
+
+    private static final int ROWS_PER_BATCH = 200;
 
     @Test
     public void postgres() throws Exception {
@@ -212,12 +214,15 @@ public class BatchUpdateDialectIntegrationTest {
         var parser = new JpaEntityTableMetadataParser();
         parser.setDatabaseMetadata(database);
         var table = parser.parseTableMetadata(Row.class).orElseThrow();
-        schema.addTable(table);
+        var operator = DefaultDatabaseOperator.of(database);
+        operator.ddl().createOrAlter(table).commit().sync();
+        reads.clear();
+        updates.clear();
         var wrapper = new EntityResultWrapper<>(Row::new);
         wrapper.setMapping(table.<EntityColumnMapping>findFeatureNow(
             MappingFeatureType.columnPropertyMapping.createFeatureId(Row.class)));
         var repository = new DefaultSyncRepository<Row, String>(
-            DefaultDatabaseOperator.of(database), table, Row.class, wrapper);
+            operator, table, Row.class, wrapper);
 
         var events = new ArrayList<String>();
         EventListener listener = (type, context) -> {
@@ -239,7 +244,14 @@ public class BatchUpdateDialectIntegrationTest {
         };
 
         try (var sql = connection.createStatement()) {
-            sql.execute("CREATE TABLE ez_batch_events (id varchar(32) primary key, label varchar(64), note varchar(32), amount integer)");
+            try (var result = sql.executeQuery("SELECT id FROM ez_batch_events WHERE 1 = 0")) {
+                var metadata = result.getMetaData();
+                System.out.printf("%s batch primary key type=%s length=%d%n",
+                    dialectName(connection), metadata.getColumnTypeName(1), metadata.getPrecision(1));
+                if (dialect == Dialect.MSSQL) {
+                    assertEquals(JDBCType.NVARCHAR.getVendorTypeNumber().intValue(), metadata.getColumnType(1));
+                }
+            }
             boolean autoCommit = connection.getAutoCommit();
             try {
                 connection.setAutoCommit(false);
@@ -253,14 +265,14 @@ public class BatchUpdateDialectIntegrationTest {
                     assertEquals(0, repository.updateById(List.of(Row.patch("a", "x"), Row.patch("A", "y"))));
                     id.setExactString(false);
                     var numeric = parser.parseTableMetadata(NumericRow.class).orElseThrow();
-                    schema.addTable(numeric);
+                    operator.ddl().createOrAlter(numeric).commit().sync();
+                    reads.clear();
                     var numbers = new EntityResultWrapper<>(NumericRow::new);
                     numbers.setMapping(numeric.<EntityColumnMapping>findFeatureNow(
                         MappingFeatureType.columnPropertyMapping.createFeatureId(NumericRow.class)));
                     var integers = new DefaultSyncRepository<NumericRow, Integer>(
-                        DefaultDatabaseOperator.of(database), numeric, NumericRow.class, numbers);
-                    sql.execute("CREATE TABLE ez_batch_numeric (id integer primary key, amount integer)");
-                    sql.execute("INSERT INTO ez_batch_numeric VALUES (1, 0), (2, 0)");
+                        operator, numeric, NumericRow.class, numbers);
+                    sql.execute("INSERT INTO ez_batch_numeric (id, amount) VALUES (1, 0), (2, 0)");
                     var first = new NumericRow();
                     first.id = 1;
                     var second = new NumericRow();
@@ -281,19 +293,7 @@ public class BatchUpdateDialectIntegrationTest {
                     if (snapshot) table.addFeature(new SnapshotListener(events));
                     for (int size : new int[]{1_000, 10_000}) {
                         verifyBatches(connection, repository, updates, reads, nativeSql, size, snapshot);
-                        assertEquals(snapshot ? size / 200 * 8 : 0, events.size());
-                        if (snapshot && dialect == Dialect.MSSQL) {
-                            assertTrue(reads.stream().allMatch(query ->
-                                query.contains("IN (SELECT v.k FROM (VALUES") &&
-                                    query.chars().filter(ch -> ch == '?').count() == 200));
-                            if (size == 10_000) {
-                                var ids = java.util.stream.IntStream.range(5000, 5200).mapToObj(i -> "row" + i).toList();
-                                assertEquals(ids.size(), repository.createQuery().where().in("id", ids).fetch().size());
-                                String ordinary = reads.get(reads.size() - 1);
-                                assertFalse(ordinary.contains("VALUES"));
-                                SqlServerSnapshotPlan.compare(connection, ids, ordinary, reads.get(0));
-                            }
-                        }
+                        assertEquals(snapshot ? size / ROWS_PER_BATCH * 8 : 0, events.size());
                         connection.rollback();
                         events.clear();
                         updates.clear();
@@ -351,16 +351,6 @@ public class BatchUpdateDialectIntegrationTest {
                 boolean sameKey;
                 try (var result = sql.executeQuery("SELECT id FROM ez_batch_events WHERE id = 'A'")) {
                     sameKey = result.next();
-                }
-                if (dialect == Dialect.MSSQL) {
-                    var builder = table.findFeatureNow(BatchUpdateSqlBuilder.ID);
-                    var key = table.getColumn("id").orElseThrow();
-                    var term = builder.snapshotTerm(key, List.of("a", "a", "A", "missing", "b"));
-                    var matches = repository.createQuery().accept(term).and("id", "a").fetch();
-                    assertEquals(1, matches.size());
-                    assertEquals("a", matches.get(0).rowId);
-                    assertEquals(1, repository.createQuery().accept(builder.snapshotTerm(key, List.of("a"))).fetch().size());
-                    assertFalse(reads.get(reads.size() - 1).contains("VALUES"));
                 }
                 if (sameKey) {
                     table.addFeature((EventListener) (type, context) -> {
@@ -472,7 +462,7 @@ public class BatchUpdateDialectIntegrationTest {
             if (type == MappingEventTypes.update_before) {
                 var snapshot = context.get(ContextKey.<Supplier<List<Object>>>of(
                     MappingContextKeys.BATCH_UPDATE_SNAPSHOT)).orElseThrow().get();
-                assertEquals(200, snapshot.size());
+                assertEquals(ROWS_PER_BATCH, snapshot.size());
                 var values = context.get(ContextKey.<Function<Object, Map<String, Object>>>of(
                     MappingContextKeys.BATCH_UPDATE_VALUES)).orElseThrow();
                 for (var row : snapshot) {
@@ -506,8 +496,8 @@ public class BatchUpdateDialectIntegrationTest {
         long elapsed = System.nanoTime() - start;
         System.out.printf("%s rows=%d updates=%d elapsed=%.2fms reads=%d%n",
             dialectName(connection), size, updates.size(), elapsed / 1e6, reads.size());
-        assertEquals(size / 200, reads.size());
-        assertEquals(size / 200, updates.size());
+        assertEquals(size / ROWS_PER_BATCH, reads.size());
+        assertEquals(size / ROWS_PER_BATCH, updates.size());
         assertTrue(updates.stream().allMatch(sql -> sql.contains(nativeSql)));
         try (var sql = connection.createStatement();
              var rows = sql.executeQuery("SELECT count(*) FROM ez_batch_events WHERE label = id AND note = 'updated'")) {
@@ -528,8 +518,8 @@ public class BatchUpdateDialectIntegrationTest {
         elapsed = System.nanoTime() - start;
         System.out.printf("%s expressions rows=%d updates=%d elapsed=%.2fms reads=%d%n",
             dialectName(connection), size, updates.size(), elapsed / 1e6, reads.size());
-        assertEquals(size / 200, reads.size());
-        assertEquals(size / 200, updates.size());
+        assertEquals(size / ROWS_PER_BATCH, reads.size());
+        assertEquals(size / ROWS_PER_BATCH, updates.size());
         assertTrue(updates.stream().allMatch(sql -> sql.contains(nativeSql) && sql.contains("COALESCE")));
         try (var sql = connection.createStatement();
              var rows = sql.executeQuery("SELECT id, label, note, amount FROM ez_batch_events")) {
@@ -563,8 +553,8 @@ public class BatchUpdateDialectIntegrationTest {
                 dialectName(connection), snapshot ? "snapshot" : "keys", mixed ? "mixed" : "uniform",
                 size, updates.size(), elapsed / 1e6, reads.size());
             assertTrue(reads.stream().allMatch(sql -> sql.contains("input_pos") != snapshot));
-            assertEquals(size / 200, reads.size());
-            assertEquals(size / 200, updates.size());
+            assertEquals(size / ROWS_PER_BATCH, reads.size());
+            assertEquals(size / ROWS_PER_BATCH, updates.size());
             assertTrue(updates.stream().allMatch(sql ->
                 sql.contains(mixed ? "CASE" : nativeSql) && sql.contains("COALESCE")));
             try (var sql = connection.createStatement();
@@ -580,6 +570,13 @@ public class BatchUpdateDialectIntegrationTest {
                 }
                 assertEquals(size, count);
             }
+        }
+        if (snapshot) {
+            // 使用相同的主键对照普通仓储查询，不计入更新的耗时和 SQL 次数。
+            var keys = patches.stream().limit(ROWS_PER_BATCH).map(Row::getRowId).toList();
+            assertEquals(keys.size(), repository.createQuery().where().in("id", keys).fetch().size());
+            String ordinary = reads.get(reads.size() - 1);
+            assertTrue(reads.stream().allMatch(ordinary::equals));
         }
     }
 

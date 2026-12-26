@@ -28,7 +28,6 @@ public class SqlServerSchemaMetadata extends RDBSchemaMetadata {
         addFeature(SqlServerJsonTermFragmentBuilder.contains);
         addFeature(SqlServerJsonTermFragmentBuilder.notContains);
         addFeature(new SqlServerQuerySqlBuilder(this));
-        addFeature(new SqlServerInTermFragmentBuilder());
         addFeature(new SqlServerLikeTermFragmentBuilder(false));
         addFeature(new NotFillOrNullFragmentBuilder(new SqlServerLikeTermFragmentBuilder(true)));
         addFeature(new SimpleFunctionFragmentBuilder("stddev_pop", "stdevp", "标准差(总体)"));

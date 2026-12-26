@@ -1,6 +1,5 @@
 package org.hswebframework.ezorm.rdb.mapping.defaults;
 
-import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.rdb.codec.ClobValueCodec;
 import org.hswebframework.ezorm.rdb.codec.NumberValueCodec;
 import org.hswebframework.ezorm.rdb.events.EventListener;
@@ -77,7 +76,7 @@ final class BatchUpdateSnapshot {
         var snapshot = new BatchUpdateSnapshot(repository, page);
         if (snapshot.fetchRows) {
             for (var ids : snapshot.pages()) {
-                var rows = repository.createQuery().accept(snapshot.snapshotTerm(ids)).fetch();
+                var rows = repository.createQuery().where().in(snapshot.column.getName(), ids).fetch();
                 snapshot.capture(repository, rows);
             }
         }
@@ -92,7 +91,7 @@ final class BatchUpdateSnapshot {
         var snapshot = new BatchUpdateSnapshot(repository, page);
         Mono<Void> load = snapshot.fetchRows
             ? Flux.fromIterable(snapshot.pages())
-                .concatMap(ids -> repository.createQuery().accept(snapshot.snapshotTerm(ids)).fetch()
+                .concatMap(ids -> repository.createQuery().where().in(snapshot.column.getName(), ids).fetch()
                     .collectList().doOnNext(rows -> snapshot.capture(repository, rows)), 1).then()
             : Mono.empty();
         return load.thenMany(Flux.defer(() -> Flux.fromIterable(snapshot.lookups())))
@@ -104,10 +103,6 @@ final class BatchUpdateSnapshot {
 
     private <E> void capture(DefaultRepository<E> repository, List<E> rows) {
         for (E row : rows) before.put(BatchUpdate.id(repository, row), row);
-    }
-
-    private Term snapshotTerm(List<?> keys) {
-        return builder.snapshotTerm(column, keys);
     }
 
     private List<List<Object>> pages() {

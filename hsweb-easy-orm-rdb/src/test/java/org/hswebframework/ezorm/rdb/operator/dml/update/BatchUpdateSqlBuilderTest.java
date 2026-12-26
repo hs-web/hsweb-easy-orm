@@ -8,6 +8,7 @@ import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
+import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
@@ -184,11 +185,12 @@ public class BatchUpdateSqlBuilderTest {
         column(table, "row_id", "id", true);
         column(table, "item_name", "name", false);
         column(table, "note", "note", false);
+        table.getColumns().forEach(column -> column.setLength(column.isPrimaryKey() ? 10 : 20));
         var key = table.getColumn("row_id").orElseThrow();
         try (var connection = provider.getConnection(); var sql = connection.createStatement()) {
-            sql.execute("CREATE TABLE ez_batch_update (row_id varchar(10) primary key, item_name varchar(20), note varchar(20))");
+            DefaultDatabaseOperator.of(database).ddl().createOrAlter(table).commit().sync();
             try {
-                sql.execute("INSERT INTO ez_batch_update VALUES ('a','old','one'),('b','old','two'),('c','kept','three')");
+                sql.execute("INSERT INTO ez_batch_update (row_id, item_name, note) VALUES ('a','old','one'),('b','old','two'),('c','kept','three')");
                 var update = new BatchUpdateOperator(table, key);
                 update.addRow("a", Map.of("item_name", "a's", "note", "first", "row_id", "ignored"));
                 update.addRow("b", Map.of("item_name", "new", "note", "second"));

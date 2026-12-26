@@ -1,8 +1,6 @@
 package org.hswebframework.ezorm.rdb.operator.builder.fragments.update;
 
 import org.hswebframework.ezorm.core.FeatureId;
-import org.hswebframework.ezorm.core.param.Term;
-import org.hswebframework.ezorm.core.param.TermType;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
@@ -31,11 +29,6 @@ public interface BatchUpdateSqlBuilder extends SqlBuilder<BatchUpdateOperator> {
                 .addValue(SqlFragments.encodeValue(key, id));
         }
         return sql.toRequest();
-    }
-
-    /** 构造快照的主键条件，仍由映射查询处理实体投影、附加条件和查询事件。 */
-    default Term snapshotTerm(RDBColumnMetadata key, List<?> ids) {
-        return Term.of(key.getName(), TermType.in, ids);
     }
 
     /** 每条语句的参数上限，包含监听器追加的赋值和条件。方言可按驱动限制覆盖。 */
