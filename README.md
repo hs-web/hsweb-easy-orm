@@ -9,11 +9,13 @@
 
 ## 按主键批量更新
 
-同步和响应式仓储的 `updateBatchById(Map<K, T> patches)` 使用 Map 的键定位记录。非空可更新属性参与写入，主键、未提交属性和不可更新列保持原值。缺失行不会新增，返回值为实际更新数。调用方需要原子性时使用同一事务。
+同步和响应式仓储都支持 `updateById(Collection<T>)`，响应式仓储还可传入逐个发出实体的 `Publisher<T>`。原有 `updateById(id, data)` 保持不变。默认实现通过实体映射读取主键，无需调用方构造键值对。空输入返回零，缺少主键值时拒绝该批，重复主键依次更新。非空可更新属性参与写入，主键、未提交属性和不可更新列保持原值。缺失行不会新增，返回值为实际更新数。调用方需要原子性时使用同一事务。
 
-默认关系型仓储要求单列主键，按更新列集合分组并限制单次行数和参数量。由 `BatchUpdateSqlBuilder` 生成每批 SQL。PostgreSQL 和 openGauss 使用 `UPDATE ... FROM (VALUES ...)`，SQL Server 使用 `UPDATE ... FROM ... JOIN (VALUES ...)`，MySQL 5.7、8 和 KingbaseES MySQL 兼容模式使用 `UPDATE ... JOIN (SELECT ... UNION ALL ...)`。Oracle 仅生成 `MERGE ... WHEN MATCHED THEN UPDATE`，使用 `FROM DUAL` 构造数据源，跳过不存在的主键。H2 和未注册专用实现的方言默认使用参数化 `CASE` 与 `IN`。可在 Schema 或表上注册同一 Feature 扩展方言。
+默认关系型仓储要求单列主键。按更新列集合分组，响应式写入有界缓冲并串行执行。Prepare 完成后按实际绑定参数量拆分 SQL，方言可覆盖 `maxParameters()`。物理拆分不重复发布事件。由 `BatchUpdateSqlBuilder` 生成每批 SQL。PostgreSQL 和 openGauss 使用 `UPDATE ... FROM (VALUES ...)`，SQL Server 使用 `UPDATE ... FROM ... JOIN (VALUES ...)`，MySQL 5.7、8 和 KingbaseES MySQL 兼容模式使用 `UPDATE ... JOIN (SELECT ... UNION ALL ...)`。Oracle 仅生成 `MERGE ... WHEN MATCHED THEN UPDATE`，使用 `FROM DUAL` 构造数据源，跳过不存在的主键。H2 和未注册专用实现的方言默认使用参数化 `CASE` 与 `IN`。可在 Schema 或表上注册同一 Feature 扩展方言。
 
-原生连接要求各行更新列一致，且唯一条件为原始主键集合。Oracle 的 LOB 列不参与 `UNION ALL`，相关批次使用通用更新。监听器追加条件、额外赋值或只为部分行补列时，该批复用普通 UPDATE 的条件和参数化 `CASE` 赋值。映射事件按批发布，监听器可通过 `MappingContextKeys.BATCH_UPDATE_VALUES` 对应的函数按旧行获取可编辑赋值，不依赖查询结果顺序。自定义仓储默认委托已有的按 ID 更新。配置专用响应式 CRUD 拦截器的表保留单行执行，以保留虚拟列及替代写入逻辑。
+原生连接要求各行更新列一致，且唯一条件为原始主键集合。Oracle 的 LOB 列不参与 `UNION ALL`，相关批次使用通用更新。监听器追加条件、额外赋值或只为部分行补列时，该批复用普通 UPDATE 的条件和参数化 `CASE` 赋值。映射事件按批发布，监听器可通过 `MappingContextKeys.BATCH_UPDATE_VALUES` 对应的函数按旧行获取可编辑赋值，不依赖查询结果顺序。自定义仓储的默认方法按 `id` 属性委托已有的单行更新，使用其他键名且不继承默认映射仓储时需覆盖批量入口。配置专用响应式 CRUD 拦截器的表保留单行执行，以保留虚拟列及替代写入逻辑。
+
+`save` 仍是新增或更新。运行时默认值按行回填，按需要忽略的更新列分组，保留显式提交的同列值和整个保存操作的事件边界。自定义 Upsert 操作器遇到混合默认值时需通过 `copyOptions()` 复制冲突策略和过滤条件。
 
 ## 数据库时间
 

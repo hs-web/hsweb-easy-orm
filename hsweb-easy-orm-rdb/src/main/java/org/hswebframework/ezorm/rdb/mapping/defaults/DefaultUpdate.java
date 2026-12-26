@@ -17,6 +17,7 @@ import org.hswebframework.ezorm.rdb.mapping.events.MappingEventTypes;
 import org.hswebframework.ezorm.rdb.metadata.JdbcDataType;
 import org.hswebframework.ezorm.rdb.metadata.RDBColumnMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
+import org.hswebframework.ezorm.rdb.operator.dml.update.BuildParameterUpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateResultOperator;
@@ -82,7 +83,15 @@ public class DefaultUpdate<E, ME extends DSLUpdate<?, ?>> implements DSLUpdate<E
     @Override
     public <T extends QueryParam> T toQueryParam(Supplier<T> template) {
         T param = template.get();
-        param.setTerms(terms);
+        // 与 executeNative 绑定条件的顺序一致。底层监听器可在 DSL 条件之外继续限制实际写入范围。
+        if (operator instanceof BuildParameterUpdateOperator update && !update.getParameter().getWhere().isEmpty()) {
+            var filters = new ArrayList<Term>();
+            update.getParameter().getWhere().forEach(term -> filters.add(term.clone()));
+            terms.forEach(term -> filters.add(term.clone()));
+            param.setTerms(filters);
+        } else {
+            param.setTerms(terms);
+        }
         param.setPaging(false);
         return param;
     }

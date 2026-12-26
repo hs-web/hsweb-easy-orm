@@ -34,6 +34,9 @@ import java.sql.DriverManager;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import org.hswebframework.ezorm.core.param.Term;
+import org.hswebframework.ezorm.core.param.TermType;
+import org.hswebframework.ezorm.rdb.mapping.DSLUpdate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -103,6 +106,25 @@ public class SyncCrudEventContextIntegrationTest {
         if (connection != null) {
             connection.close();
         }
+    }
+
+    @Test
+    public void operatorFilterIsPartOfTheEventSnapshotForSingleAndBatchUpdate() {
+        var snapshots = new ArrayList<List<String>>();
+        listen((type, context) -> {
+            if (type != MappingEventTypes.update_before) return;
+            context.get(MappingContextKeys.update).orElseThrow()
+                .where(Term.of("name", TermType.eq, "untouched"));
+            var update = (DSLUpdate<?, ?>)
+                context.get(ContextKeys.source).orElseThrow();
+            snapshots.add(repository.createQuery().setParam(update.toQueryParam()).fetch()
+                .stream().map(TestEntity::getId).toList());
+        });
+        assertEquals(0, repository.updateById("target", entity("target", "excluded")));
+        assertEquals(1, repository.updateById(List.of(entity("target", "ignored"), entity("survivor", "matched"))));
+        assertEquals(List.of(List.of(), List.of("survivor")), snapshots);
+        assertEquals("before", repository.findById("target").orElseThrow().getName());
+        assertEquals("matched", repository.findById("survivor").orElseThrow().getName());
     }
 
     @Test

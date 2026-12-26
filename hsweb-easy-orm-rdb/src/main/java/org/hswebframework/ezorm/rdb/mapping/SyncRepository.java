@@ -1,6 +1,7 @@
 package org.hswebframework.ezorm.rdb.mapping;
 
 import org.hswebframework.ezorm.rdb.mapping.defaults.SaveResult;
+import org.hswebframework.ezorm.rdb.utils.PropertyUtils;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
 import reactor.core.publisher.Mono;
 
@@ -33,10 +34,10 @@ public interface SyncRepository<T, K> {
      * 按主键批量更新非空属性。不插入缺失行，返回实际更新数，由调用方管理事务。
      * 默认委托原单行入口，支持自定义仓储。
      */
-    default int updateBatchById(Map<K, T> patches) {
+    default int updateById(Collection<T> data) {
         int count = 0;
-        for (var entry : patches.entrySet()) {
-            count = Math.addExact(count, updateById(entry.getKey(), entry.getValue()));
+        for (T row : data) {
+            count = Math.addExact(count, updateById(PropertyUtils.requireId(row), row));
         }
         return count;
     }

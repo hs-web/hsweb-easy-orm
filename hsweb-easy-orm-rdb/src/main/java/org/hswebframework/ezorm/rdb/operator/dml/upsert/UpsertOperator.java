@@ -186,4 +186,9 @@ public abstract class UpsertOperator {
      */
     public abstract SaveResultOperator execute();
 
+    /** 为同一保存操作中不同的默认值列集合复制条件和冲突策略，不共享行数据。 */
+    public UpsertOperator copyOptions() {
+        throw new UnsupportedOperationException("Mixed runtime defaults require a copyable upsert operator");
+    }
+
 }

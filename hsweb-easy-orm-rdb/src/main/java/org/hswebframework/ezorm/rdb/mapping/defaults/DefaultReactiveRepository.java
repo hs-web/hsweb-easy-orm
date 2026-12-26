@@ -101,16 +101,21 @@ public class DefaultReactiveRepository<E, K> extends DefaultRepository<E> implem
     }
 
     @Override
-    public Mono<Integer> updateBatchById(Map<K, E> patches) {
-        return Mono.defer(() -> {
-            // 单行拦截器可能负责虚拟列或替代写入，不可绕过。
-            if (getTable().getFeature(ReactiveCrudExecutionInterceptor.ID).isPresent()) {
-                return ReactiveRepository.super.updateBatchById(patches);
-            }
-            return Flux.fromIterable(BatchUpdate.groups(this, patches))
-                .concatMap(batch -> batch.executeBatch().reactive())
-                .reduce(0, Math::addExact);
-        }).contextWrite(this::applyContext);
+    public Mono<Integer> updateById(Publisher<E> data) {
+        return Flux.from(data)
+            .buffer(BatchUpdate.MAX_ROWS)
+            .concatMap(page -> Mono.defer(() -> {
+                // 单行拦截器可能负责虚拟列或替代写入，不可绕过。
+                if (getTable().getFeature(ReactiveCrudExecutionInterceptor.ID).isPresent()) {
+                    return Flux.fromIterable(page)
+                        .concatMap(row -> updateById(BatchUpdate.id(this, row), row), 1)
+                        .reduce(0, Math::addExact);
+                }
+                return Flux.fromIterable(BatchUpdate.groups(this, page))
+                    .concatMap(batch -> batch.executeBatch().reactive(), 1)
+                    .reduce(0, Math::addExact);
+            }).contextWrite(this::applyContext), 1)
+            .reduce(0, Math::addExact);
     }
 
     @Override

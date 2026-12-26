@@ -261,15 +261,32 @@ public class DefaultReactiveRepositoryTest {
         second.setName("two");
         TestEntity third = new TestEntity();
         third.setState((byte) 2);
-        var changes = java.util.Map.of("batch-a", first, "batch-b", second,
-                                       "batch-c", third, "absent", first);
-        int count = reactiveRepository.updateBatchById(changes).block();
-        Assert.assertEquals(3, count);
+        first.setId("batch-a");
+        second.setId("batch-b");
+        third.setId("batch-c");
+        TestEntity absent = new TestEntity();
+        absent.setId("absent");
+        absent.setName("missing");
+        var changes = java.util.List.of(first, second, third, absent);
+        var writes = reactiveRepository.updateById(reactor.core.publisher.Flux.deferContextual(ctx -> {
+            Assert.assertEquals("caller", ctx.get("origin"));
+            return reactor.core.publisher.Flux.fromIterable(changes);
+        }));
+        Assert.assertEquals("initial", reactiveRepository.findById("batch-a").block().getName());
+        for (int i = 0; i < 2; i++) {
+            Assert.assertEquals(3, (int) writes.contextWrite(ctx -> ctx.put("origin", "caller")).block());
+        }
         Assert.assertEquals("one's", reactiveRepository.findById("batch-a").block().getName());
         Assert.assertEquals("two", reactiveRepository.findById("batch-b").block().getName());
         Assert.assertEquals(Byte.valueOf((byte) 1), reactiveRepository.findById("batch-b").block().getState());
         Assert.assertEquals("initial", reactiveRepository.findById("batch-c").block().getName());
         Assert.assertEquals(Byte.valueOf((byte) 2), reactiveRepository.findById("batch-c").block().getState());
         Assert.assertNull(reactiveRepository.findById("absent").block());
+        Assert.assertEquals(0, (int) reactiveRepository.updateById(java.util.List.of()).block());
+        Assert.assertThrows(IllegalArgumentException.class,
+            () -> reactiveRepository.updateById(java.util.List.of(new TestEntity())).block());
+        second.setId(first.getId());
+        Assert.assertEquals(2, (int) reactiveRepository.updateById(java.util.List.of(first, second)).block());
+        Assert.assertEquals("two", reactiveRepository.findById(first.getId()).block().getName());
     }
 }

@@ -107,10 +107,11 @@ public abstract class DefaultRepository<E> {
         if (data.isEmpty()) {
             return data;
         }
-        Map<Object, E> merging = new HashMap<>(data.size());
+        Map<Object, E> merging = new LinkedHashMap<>(data.size());
         List<E> merged = new ArrayList<>(data.size());
+        String key = mapping.getPropertyByColumnName(getIdColumn()).orElse(getIdColumn());
         for (E datum : data) {
-            Object id = getProperty(datum, getIdColumn());
+            Object id = getProperty(datum, key);
             if (id == null) {
                 merged.add(datum);
             } else {
@@ -157,15 +158,23 @@ public abstract class DefaultRepository<E> {
 
         return EventResultOperator.create(
             () -> {
-                upsert.columns(getProperties());
-                List<String> ignore = new ArrayList<>();
-                for (E e : _data) {
-                    upsert.values(Stream.of(getProperties())
-                                        .map(property -> getInsertColumnValue(e, property, (prop, val) -> ignore.add(prop)))
-                                        .toArray());
+                // 回填默认值后，按每行需保留的旧列分组。一次保存仍只发布一组映射事件。
+                Map<Set<String>, List<Object[]>> groups = new LinkedHashMap<>();
+                for (E entity : _data) {
+                    Set<String> defaults = new LinkedHashSet<>();
+                    Object[] row = Stream.of(getProperties())
+                        .map(property -> getInsertColumnValue(entity, property, (name, value) -> defaults.add(name)))
+                        .toArray();
+                    groups.computeIfAbsent(defaults, ignored -> new ArrayList<>()).add(row);
                 }
-                upsert.ignoreUpdate(ignore.toArray(new String[0]));
-                return upsert.execute();
+                List<SaveResultOperator> operations = new ArrayList<>(groups.size());
+                for (var group : groups.entrySet()) {
+                    var write = operations.size() + 1 == groups.size() ? upsert : upsert.copyOptions();
+                    write.columns(getProperties()).ignoreUpdate(group.getKey().toArray(String[]::new));
+                    group.getValue().forEach(write::values);
+                    operations.add(write.execute());
+                }
+                return SaveResultOperator.combine(operations);
             },
             SaveResultOperator.class,
             table,

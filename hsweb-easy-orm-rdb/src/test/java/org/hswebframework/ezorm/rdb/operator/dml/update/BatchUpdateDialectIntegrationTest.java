@@ -4,6 +4,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.core.param.TermType;
+import org.hswebframework.ezorm.rdb.ConnectionProvider;
 import org.hswebframework.ezorm.rdb.events.ContextKey;
 import org.hswebframework.ezorm.rdb.events.EventListener;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
@@ -19,9 +20,22 @@ import org.hswebframework.ezorm.rdb.metadata.RDBDatabaseMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBSchemaMetadata;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
 import org.hswebframework.ezorm.rdb.operator.DefaultDatabaseOperator;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.update.DefaultBatchUpdateSqlBuilder;
+import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
+import org.hswebframework.ezorm.rdb.supports.h2.H2SchemaMetadata;
 import org.hswebframework.ezorm.rdb.supports.kingbase.mysql.KingbaseMysqlSchemaMetadata;
+import org.hswebframework.ezorm.rdb.supports.mssql.MSSQLConnectionProvider;
+import org.hswebframework.ezorm.rdb.supports.mssql.SqlServerSchemaMetadata;
+import org.hswebframework.ezorm.rdb.supports.mysql.Mysql57ConnectionProvider;
+import org.hswebframework.ezorm.rdb.supports.mysql.Mysql8ConnectionProvider;
+import org.hswebframework.ezorm.rdb.supports.mysql.MysqlSchemaMetadata;
+import org.hswebframework.ezorm.rdb.supports.opengauss.OpengaussConnectionProvider;
+import org.hswebframework.ezorm.rdb.supports.opengauss.OpengaussDialect;
+import org.hswebframework.ezorm.rdb.supports.opengauss.OpengaussSchemaMetadata;
 import org.hswebframework.ezorm.rdb.supports.oracle.OracleConnectionProvider;
 import org.hswebframework.ezorm.rdb.supports.oracle.OracleSchemaMetadata;
+import org.hswebframework.ezorm.rdb.supports.postgres.PostgresqlConnectionProvider;
+import org.hswebframework.ezorm.rdb.supports.postgres.PostgresqlSchemaMetadata;
 import org.junit.Assume;
 import org.junit.Test;
 import org.testcontainers.containers.GenericContainer;
@@ -36,7 +50,6 @@ import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -45,6 +58,43 @@ import java.util.function.Function;
 import static org.junit.Assert.*;
 
 public class BatchUpdateDialectIntegrationTest {
+
+    @Test
+    public void postgres() throws Exception {
+        verify(new PostgresqlConnectionProvider(), new PostgresqlSchemaMetadata("public"), Dialect.POSTGRES, "FROM (VALUES");
+    }
+
+    @Test
+    public void mysql57() throws Exception {
+        verify(new Mysql57ConnectionProvider(), new MysqlSchemaMetadata("ezorm"), Dialect.MYSQL, "UNION ALL");
+    }
+
+    @Test
+    public void mysql8() throws Exception {
+        verify(new Mysql8ConnectionProvider(), new MysqlSchemaMetadata("ezorm"), Dialect.MYSQL, "UNION ALL");
+    }
+
+    @Test
+    public void sqlServer() throws Exception {
+        verify(new MSSQLConnectionProvider(), new SqlServerSchemaMetadata("dbo"), Dialect.MSSQL, "JOIN (VALUES");
+    }
+
+    @Test
+    public void openGauss() throws Exception {
+        verify(new OpengaussConnectionProvider(), new OpengaussSchemaMetadata("gaussdb"), OpengaussDialect.global, "FROM (VALUES");
+    }
+
+    @Test
+    public void portableDialect() throws Exception {
+        verify(new H2ConnectionProvider(), new H2SchemaMetadata("PUBLIC"), Dialect.H2, "CASE");
+    }
+
+    private void verify(ConnectionProvider provider, RDBSchemaMetadata schema,
+                        Dialect dialect, String nativeSql) throws Exception {
+        try (var connection = provider.getConnection()) {
+            verify(connection, schema, dialect, nativeSql);
+        }
+    }
 
     @Test
     public void oracle() throws Exception {
@@ -112,13 +162,13 @@ public class BatchUpdateDialectIntegrationTest {
     @Setter
     @Table(name = "ez_batch_events")
     public static class Row {
-        @Id @Column private String id;
+        @Id @Column(name = "id") private String rowId;
         @Column private String label;
         @Column private String note;
 
         static Row patch(String id, String value) {
             Row row = new Row();
-            row.id = id;
+            row.rowId = id;
             row.label = value;
             return row;
         }
@@ -195,22 +245,47 @@ public class BatchUpdateDialectIntegrationTest {
                 b.note = "two";
                 var missing = Row.patch("gone", "absent");
                 missing.note = "absent";
-                assertEquals(2, repository.updateBatchById(Map.of("b", b, "a", a, "gone", missing)));
+                assertEquals(2, repository.updateById(List.of(b, a, missing)));
                 assertTrue(updates.get(0), updates.get(0).contains(nativeSql));
                 assertFalse(updates.get(0).contains("a's"));
                 assertRows(connection, "a's", "first", "new");
-                assertEquals(2, repository.updateBatchById(Map.of("a", Row.patch("a", "sparse"), "b", Row.patch("b", "B"))));
+                assertEquals(2, repository.updateById(List.of(Row.patch("a", "sparse"), Row.patch("b", "B"))));
                 assertRows(connection, "sparse", "prepared", "B");
-                assertEquals(1, repository.updateBatchById(Map.of("a", Row.patch("a", "restricted"), "b", Row.patch("b", "allowed"))));
+                assertEquals(1, repository.updateById(List.of(Row.patch("a", "restricted"), Row.patch("b", "allowed"))));
                 assertRows(connection, "sparse", "prepared", "allowed");
                 assertTrue(updates.get(1).contains("CASE"));
                 assertTrue(updates.get(2).contains("CASE"));
                 assertEquals(List.of("before", "after", "before", "after", "before", "after"), events);
 
-                assertThrows(IllegalStateException.class, () -> repository.updateBatchById(Map.of("a", Row.patch("a", "reject"))));
+                assertThrows(IllegalStateException.class, () -> repository.updateById(List.of(Row.patch("a", "reject"))));
                 assertEquals(3, updates.size());
                 connection.rollback();
                 assertRows(connection, "old", "one", "old");
+                if (dialect == Dialect.H2) {
+                    // 一次 Prepare 把两行的 CASE 从 6 个参数增至 8 个，物理拆分不重复发布事件。
+                    table.addFeature(new DefaultBatchUpdateSqlBuilder() {
+                        @Override
+                        public int maxParameters() {
+                            return 6;
+                        }
+                    });
+                    events.clear();
+                    updates.clear();
+                    assertEquals(2, repository.updateById(List.of(Row.patch("a", "sparse"), Row.patch("b", "B"))));
+                    assertEquals(2, updates.size());
+                    assertEquals(List.of("before", "after"), events);
+                    assertRows(connection, "sparse", "prepared", "B");
+                    connection.rollback();
+
+                    table.getColumn("note").orElseThrow().setDefaultValue(
+                        org.hswebframework.ezorm.core.DefaultValue.runtime("generated"));
+                    var explicit = Row.patch("b", "B");
+                    explicit.note = "explicit";
+                    repository.save(List.of(Row.patch("a", "A"), explicit, Row.patch("new", "created")));
+                    assertEquals("one", repository.findById("a").orElseThrow().note);
+                    assertEquals("explicit", repository.findById("b").orElseThrow().note);
+                    assertEquals("generated", repository.findById("new").orElseThrow().note);
+                }
             } finally {
                 connection.rollback();
                 connection.setAutoCommit(autoCommit);
@@ -221,7 +296,7 @@ public class BatchUpdateDialectIntegrationTest {
 
     private void verifyBatches(Connection connection, DefaultSyncRepository<Row, String> repository,
                                List<String> updates, String nativeSql, int size) throws SQLException {
-        var patches = new LinkedHashMap<String, Row>();
+        var patches = new ArrayList<Row>(size);
         try (var seed = connection.prepareStatement("INSERT INTO ez_batch_events (id) VALUES (?)")) {
             for (int i = 0; i < size; i++) {
                 String id = "row" + i;
@@ -229,16 +304,16 @@ public class BatchUpdateDialectIntegrationTest {
                 seed.addBatch();
                 var patch = Row.patch(id, id);
                 patch.note = "updated";
-                patches.put(id, patch);
+                patches.add(patch);
             }
             seed.executeBatch();
         }
 
         long start = System.nanoTime();
-        assertEquals(size, repository.updateBatchById(patches));
+        assertEquals(size, repository.updateById(patches));
         long elapsed = System.nanoTime() - start;
         System.out.printf("%s rows=%d updates=%d elapsed=%.2fms%n",
-            connection.getMetaData().getDatabaseProductVersion(), size, updates.size(), elapsed / 1e6);
+            dialectName(connection), size, updates.size(), elapsed / 1e6);
         assertEquals(size / 200, updates.size());
         assertTrue(updates.stream().allMatch(sql -> sql.contains(nativeSql)));
         try (var sql = connection.createStatement();
@@ -246,6 +321,11 @@ public class BatchUpdateDialectIntegrationTest {
             assertTrue(rows.next());
             assertEquals(size, rows.getInt(1));
         }
+    }
+
+    private String dialectName(Connection connection) throws SQLException {
+        var metadata = connection.getMetaData();
+        return metadata.getDatabaseProductName() + " " + metadata.getDatabaseProductVersion().lines().findFirst().orElse("");
     }
 
     private void assertRows(Connection connection, String labelA, String noteA, String labelB) throws SQLException {

@@ -4,6 +4,7 @@ import org.hswebframework.ezorm.core.param.QueryParam;
 import org.hswebframework.ezorm.rdb.executor.TransactionIsolation;
 import org.hswebframework.ezorm.rdb.executor.reactive.ReactiveSqlExecutor;
 import org.hswebframework.ezorm.rdb.mapping.defaults.SaveResult;
+import org.hswebframework.ezorm.rdb.utils.PropertyUtils;
 import org.hswebframework.ezorm.rdb.metadata.RDBTableMetadata;
 import org.hswebframework.ezorm.rdb.operator.dml.QueryOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.query.LockingRead;
@@ -189,10 +190,14 @@ public interface ReactiveRepository<T, K> {
      * 按主键批量更新非空属性。不插入缺失行，返回实际更新数，由调用方管理事务。
      * 默认委托原单行入口，支持自定义仓储。
      */
-    default Mono<Integer> updateBatchById(Map<K, T> patches) {
-        return Flux.fromIterable(patches.entrySet())
-            .concatMap(entry -> updateById(entry.getKey(), entry.getValue()))
+    default Mono<Integer> updateById(Publisher<T> data) {
+        return Flux.from(data)
+            .concatMap(row -> updateById(PropertyUtils.requireId(row), row), 1)
             .reduce(0, Math::addExact);
+    }
+
+    default Mono<Integer> updateById(Collection<T> data) {
+        return updateById(Flux.fromIterable(data));
     }
 
     /**
