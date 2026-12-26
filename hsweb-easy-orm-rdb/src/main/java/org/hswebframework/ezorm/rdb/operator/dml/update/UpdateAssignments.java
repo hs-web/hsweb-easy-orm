@@ -1,7 +1,6 @@
 package org.hswebframework.ezorm.rdb.operator.dml.update;
 
 import org.hswebframework.ezorm.rdb.executor.NullValue;
-import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 
 import java.io.Serializable;
 import java.math.BigDecimal;
@@ -29,12 +28,12 @@ public interface UpdateAssignments<SELF> {
         return value;
     }
 
-    /** 派生表没有目标行作用域，不能把引用当前列的任意 SQL 当成可绑定参数。 */
+    /** 内置运算只接受标量或原生 SQL 作为操作数，不能嵌套另一条赋值指令。 */
     static void checkBatchValue(Object value) {
         Object operand = operand(value);
-        if (operand instanceof NativeSql || operand instanceof Expression || operand == null
+        if (operand instanceof Expression || operand == null
             || value instanceof IfNull && operand instanceof NullValue) {
-            throw new IllegalArgumentException("Batch expressions require a non-null, bindable operand");
+            throw new IllegalArgumentException("Batch expressions require a non-null scalar or SQL expression");
         }
     }
 

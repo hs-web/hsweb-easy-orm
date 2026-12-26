@@ -3,6 +3,7 @@ package org.hswebframework.ezorm.rdb.operator.builder.fragments.update;
 import org.hswebframework.ezorm.core.param.TermType;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.BatchSqlFragments;
+import org.hswebframework.ezorm.rdb.operator.builder.fragments.NativeSql;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
 import org.hswebframework.ezorm.rdb.operator.dml.update.BatchUpdateOperator;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateAssignments;
@@ -32,13 +33,14 @@ public abstract class JoinedBatchUpdateSqlBuilder extends DefaultBatchUpdateSqlB
             && term.getTerms().isEmpty() && term.getOptions().isEmpty()
             && new ArrayList<>(ids).equals(term.getValue())
             && batch.getColumns().values().stream().allMatch(values ->
-                values.keySet().equals(ids) && sameOperation(values));
+                values.keySet().equals(ids) && canJoinColumn(values));
     }
 
-    // 一列只有一条 SET 表达式。混合操作须在 CASE 的各分支独立渲染。
-    private static boolean sameOperation(Map<Object, Object> values) {
+    // 同一列只有一条 SET 表达式。显式 SQL 可以引用目标行，必须在 SET 的 CASE 分支内求值。
+    private static boolean canJoinColumn(Map<Object, Object> values) {
         var first = operation(values.values().iterator().next());
-        return values.values().stream().allMatch(value -> operation(value) == first);
+        return values.values().stream().allMatch(value ->
+            operation(value) == first && !(UpdateAssignments.operand(value) instanceof NativeSql));
     }
 
     private static Class<?> operation(Object value) {
