@@ -70,6 +70,34 @@ public class TermCompilationIsolationTest {
     }
 
     @Test
+    public void omittedForeignKeyValueCannotLeaveAnUnconditionalExists() {
+        var parent = parent();
+        var query = new QueryOperatorParameter();
+        query.setFrom("parent");
+        query.getWhere().add(Term.of("children.name", "eq", null));
+        var builder = QueryTermsFragmentBuilder.of(parent);
+        assertTrue(builder.createFragments(query).isEmpty());
+        var deletion = new DeleteOperatorParameter();
+        deletion.getWhere().addAll(query.getWhere());
+        var deleteBuilder = DefaultDeleteSqlBuilder.of(parent);
+        assertThrows(UnsupportedOperationException.class, () -> deleteBuilder.build(deletion));
+
+        var missing = Term.of("children.name", "isnull", null);
+        query.getWhere().add(missing);
+        deletion.getWhere().add(missing);
+        assertTrue(builder.createFragments(query).toRequest().getSql().contains("is null"));
+        assertTrue(deleteBuilder.build(deletion).getSql().contains("is null"));
+
+        var update = new UpdateOperatorParameter();
+        var column = new UpdateColumn();
+        column.setColumn("state");
+        column.setValue("changed");
+        update.getColumns().add(column);
+        update.getWhere().add(Term.of("state", "notnull", null));
+        assertTrue(DefaultUpdateSqlBuilder.of(parent).build(update).getSql().contains("is not null"));
+    }
+
+    @Test
     public void localNormalizationDoesNotRewriteTheRequest() {
         var parent = parent();
         parent.addFeature(new AbstractTermFragmentBuilder("normalize", "normalize") {

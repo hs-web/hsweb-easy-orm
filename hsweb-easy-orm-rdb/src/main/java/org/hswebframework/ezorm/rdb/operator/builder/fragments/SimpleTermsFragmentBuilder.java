@@ -39,6 +39,11 @@ public class SimpleTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Tab
     }
 
     @Override
+    protected SqlFragments createNullTermFragments(TableOrViewMetadata parameter, Term term) {
+        return createTermFragments(parameter, term);
+    }
+
+    @Override
     protected SqlFragments createTermFragments(TableOrViewMetadata table, Term term) {
         return createByTable(table, term);
     }
@@ -64,6 +69,7 @@ public class SimpleTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Tab
             } else {
                 return table
                     .getForeignKey(arr[0])
+                    .filter(key -> ForeignKeyTermFragmentBuilder.supportsTerm(key, arr[1], term))
                     .flatMap(key -> key
                         .getSource()
                         .findFeature(ForeignKeyTermFragmentBuilder.ID)
@@ -81,7 +87,7 @@ public class SimpleTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Tab
             .findFeature(TermFragmentBuilder.createFeatureId(term.getTermType()))
             .orElse(null);
 
-        if (builder != null) {
+        if (builder != null && (term.getValue() != null || builder.supportsNullValue())) {
             return builder
                 .createFragments(qualified ? column.getFullName() : column.getQuoteName(), column, term);
         }

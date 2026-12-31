@@ -15,6 +15,11 @@ public class NullTermFragmentBuilder extends AbstractTermFragmentBuilder {
     }
 
     @Override
+    public boolean supportsNullValue() {
+        return true;
+    }
+
+    @Override
     public SqlFragments createFragments(String columnFullName, RDBColumnMetadata column, Term term) {
         // column is  null
         return SqlFragments.of(columnFullName, symbol, "null");

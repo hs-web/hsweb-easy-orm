@@ -66,6 +66,9 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
     protected SqlFragments createByColumn(RDBColumnMetadata column, String owner, Term term, QueryOperatorParameter query) {
         if (column != null) {
             TermFragmentBuilder builder = column.findFeature(createFeatureId(term.getTermType())).orElse(null);
+            if (term.getValue() == null && (builder == null || !builder.supportsNullValue())) {
+                return EmptySqlFragments.INSTANCE;
+            }
             if (builder != null) {
                 return builder
                     .createFragments(createColumnFullName(column, owner), column, term, query);
@@ -87,16 +90,23 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
             .orElseGet(() -> {//外键关联查询
                 return metaData
                     .getForeignKey(arr[0])
+                    .filter(key -> ForeignKeyTermFragmentBuilder.supportsTerm(key, arr[1], term))
                     .flatMap(key -> key
                         .getSource()
                         .findFeature(ForeignKeyTermFragmentBuilder.ID)
                         .map(builder -> builder.createFragments(parameter.getFromAlias(), key, createForeignKeyTerm(key, term), parameter)))
-                    .orElseGet(() -> strictOrEmpty(parameter,
+                    .orElseGet(() -> term.getValue() == null ? EmptySqlFragments.INSTANCE : strictOrEmpty(parameter,
                                                    "Unsupported term " + term.getTermType() +
                                                        " for join or foreign key " + arr[0] + "." + arr[1]));
             });
     }
 
+    @Override
+    protected SqlFragments createNullTermFragments(QueryOperatorParameter parameter, Term term) {
+        return createTermFragments(parameter, term);
+    }
+
+    @Override
     protected SqlFragments createTermFragments(QueryOperatorParameter parameter, Term term) {
         String columnName = term.getColumn();
         if (columnName == null) {
@@ -147,7 +157,7 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
             }
         }
 
-        return strictOrEmpty(parameter,
+        return term.getValue() == null ? EmptySqlFragments.INSTANCE : strictOrEmpty(parameter,
                              "Unsupported term " + term.getTermType() +
                                  " for column " + metaData.getName() + "." + columnName);
 

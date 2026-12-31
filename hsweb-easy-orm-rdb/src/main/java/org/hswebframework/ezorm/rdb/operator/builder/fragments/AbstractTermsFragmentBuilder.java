@@ -46,14 +46,7 @@ public abstract class AbstractTermsFragmentBuilder<T> {
         for (Term source : terms) {
             Term term = source.shallowClone();
             index++;
-            SqlFragments termFragments;
-            if (term instanceof SqlTerm) {
-                termFragments = SimpleSqlFragments
-                    .of(Collections.singletonList(((SqlTerm) term).getSql()),
-                        PropertiesUtils.convertList(term.getValue()));
-            } else {
-                termFragments = term.getValue() == null ? EmptySqlFragments.INSTANCE : createTermFragments(parameter, term);
-            }
+            SqlFragments termFragments = createLeafFragments(parameter, term);
 
             termAvailable = termFragments.isNotEmpty();
             if (termAvailable) {
@@ -112,16 +105,7 @@ public abstract class AbstractTermsFragmentBuilder<T> {
         for (Term source : terms) {
             Term term = source.shallowClone();
             index++;
-            SqlFragments termFragments;
-            //原生SQL
-            if (term instanceof SqlTerm) {
-                termFragments = SimpleSqlFragments
-                    .of(Collections.singletonList(((SqlTerm) term).getSql()),
-                        PropertiesUtils.convertList(term.getValue()));
-            } else {
-                //值为null时忽略条件
-                termFragments = term.getValue() == null ? EmptySqlFragments.INSTANCE : createTermFragments(parameter, term);
-            }
+            SqlFragments termFragments = createLeafFragments(parameter, term);
 
             termAvailable = termFragments.isNotEmpty();
             if (termAvailable) {
@@ -164,10 +148,27 @@ public abstract class AbstractTermsFragmentBuilder<T> {
         return isUseBlock() ? createBlockFragments(parameter, terms) : createPrepareFragments(parameter, terms);
     }
 
+    private SqlFragments createLeafFragments(T parameter, Term term) {
+        if (term instanceof SqlTerm) {
+            return SimpleSqlFragments.of(Collections.singletonList(((SqlTerm) term).getSql()),
+                                         PropertiesUtils.convertList(term.getValue()));
+        }
+        if (term.getValue() != null) {
+            return createTermFragments(parameter, term);
+        }
+        // 无列节点只参与分组。是否忽略当前比较不影响后续子条件遍历。
+        return term.getColumn() == null ? EmptySqlFragments.INSTANCE : createNullTermFragments(parameter, term);
+    }
+
+    /** 空值比较交由能解析操作符的实现处理，已有自定义遍历器默认仍跳过。 */
+    protected SqlFragments createNullTermFragments(T parameter, Term term) {
+        return EmptySqlFragments.INSTANCE;
+    }
+
     /**
      * 构造单个条件的SQL片段,方法无需处理{@link Term#getTerms()}.
      * <p>
-     * 如果{@link Term#getValue()}为{@code null},此方法不会被调用.
+     * 空值条件默认跳过，支持空值的实现可从 {@link #createNullTermFragments} 委托到此方法。
      *
      * @param parameter 参数
      * @param term      条件
