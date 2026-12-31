@@ -43,10 +43,10 @@ public class QueryParam extends Param implements Serializable, Cloneable {
     private int firstPageIndex = DEFAULT_FIRST_PAGE_INDEX;
 
     /**
-     * 第几页
+     * 内部页偏移始终从零开始，显式传入的页码由 setPageIndex 换算。
      */
     @Schema(description = "页码")
-    private int pageIndex = firstPageIndex;
+    private int pageIndex;
 
     /**
      * 每页显示记录条数

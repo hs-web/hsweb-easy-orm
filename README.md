@@ -197,6 +197,18 @@ JPA 实体属性从属性描述符、getter 返回类型和 setter 参数类型�
 
 默认 UPDATE-then-INSERT 保存器对只有主键、不可更新列或省略值的输入，使用主键与原有 WHERE 条件查询存在性：匹配则作为已有记录完成保存，计入 `SaveResult.updated`，不发出物理 UPDATE；未匹配则沿用 INSERT 和唯一键冲突行为。Java null 仍表示省略，`NullValue` 仍表示显式清空。同步与响应式执行一致，不改变普通 UPDATE 的空列保护、原生数据库 upsert 或默认回退的并发保证。
 
+## 无参数条件
+
+RDB 查询、更新和删除根据列上实际注册的 `TermFragmentBuilder.supportsNullValue()` 判断是否编译值为 null 的条件。
+`isnull`、`notnull`、`empty` 和 `nempty` 可省略值，已有 DSL 调用保持有效。其他操作符默认忽略空值，
+例如 `eq` 传 null 仍不会产生 `IS NULL`。自定义操作符可覆写该方法并处理空值。跳过当前比较时仍保留子条件。
+外键条件在目标表及其别名下整体编译。忽略父比较时，子条件仍属于目标表。没有有效筛选时省略整个关联条件，更新和删除继续执行无条件保护。
+
+## 查询页码
+
+`QueryParam` 的内部页偏移从 0 开始。省略页码时始终查询首页，`easyorm.page.fist.index` 指定调用方的首页编号。
+显式页码通过 `setPageIndex` 或 `doPaging` 换算，`getThinkPageIndex()` 返回调用方页码。
+
 ## 已有条件分组
 
 `Conditional.group()` 将已有条件整体分组，随后可继续追加条件。例如

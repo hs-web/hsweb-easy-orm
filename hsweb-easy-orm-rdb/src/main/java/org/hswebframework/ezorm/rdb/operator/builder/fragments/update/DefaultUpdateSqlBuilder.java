@@ -109,6 +109,11 @@ public class DefaultUpdateSqlBuilder extends AbstractTermsFragmentBuilder<Update
     }
 
     @Override
+    protected SqlFragments createNullTermFragments(UpdateOperatorParameter parameter, Term term) {
+        return createTermFragments(parameter, term);
+    }
+
+    @Override
     protected SqlFragments createTermFragments(UpdateOperatorParameter parameter, Term term) {
         return SimpleTermsFragmentBuilder.createByTable(table, term);
     }

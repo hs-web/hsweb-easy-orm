@@ -60,6 +60,23 @@ public class DefaultForeignKeyTermFragmentBuilderTest {
     }
 
     @Test
+    public void omittedComparisonDoesNotActivateFixedForeignKeyFilters() {
+        Assert.assertTrue(builder.createFragments("test", foreignKeyMetadata,
+            Collections.singletonList(Term.of("detail.id", "eq", null))).isEmpty());
+    }
+
+    @Test
+    public void ignoredFixedAndUserTermsCannotProduceABareJoin() {
+        var source = MetadataHelper.createMockSchema().getTable("test").orElseThrow();
+        var key = source.addForeignKey(ForeignKeyBuilder.builder()
+            .target("detail")
+            .terms(Collections.singletonList(Term.of("detail.id", "eq", null)))
+            .build().addColumn("id", "id"));
+        Assert.assertTrue(builder.createFragments("test", key,
+            Collections.singletonList(Term.of("missing", "eq", "value"))).isEmpty());
+    }
+
+    @Test
     public void strictForeignKeyQueriesRejectUnknownChildConditions() {
         var query = new org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter();
         query.setContext(java.util.Map.of(org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter.STRICT_TERM_KEY, true));

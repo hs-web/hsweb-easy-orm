@@ -45,6 +45,11 @@ public class DefaultDeleteSqlBuilder extends AbstractTermsFragmentBuilder<Delete
     }
 
     @Override
+    protected SqlFragments createNullTermFragments(DeleteOperatorParameter parameter, Term term) {
+        return createTermFragments(parameter, term);
+    }
+
+    @Override
     protected SqlFragments createTermFragments(DeleteOperatorParameter parameter, Term term) {
          return SimpleTermsFragmentBuilder.createByTable(table,term);
     }

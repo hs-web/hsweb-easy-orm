@@ -48,6 +48,11 @@ public interface TermFragmentBuilder extends Feature {
      */
     String getTermType();
 
+    /** 能否在未提供比较值时构造条件。普通比较和已有扩展默认忽略空值。 */
+    default boolean supportsNullValue() {
+        return false;
+    }
+
     /**
      * 创建SQL条件片段
      *
