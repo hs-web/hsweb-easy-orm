@@ -69,7 +69,6 @@ public class SimpleTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Tab
             } else {
                 return table
                     .getForeignKey(arr[0])
-                    .filter(key -> ForeignKeyTermFragmentBuilder.supportsTerm(key, arr[1], term))
                     .flatMap(key -> key
                         .getSource()
                         .findFeature(ForeignKeyTermFragmentBuilder.ID)

@@ -8,6 +8,19 @@ import static org.junit.Assert.*;
 public class QueryParamTest {
 
     @Test
+    public void omittedPageStartsAtZeroOffset() {
+        QueryParam query = new QueryParam();
+        int first = query.getFirstPageIndex();
+        assertEquals(0, query.getPageIndex());
+        assertEquals(first, query.getThinkPageIndex());
+        assertEquals(0, query.clone().getPageIndex());
+
+        query.doPaging(first + 1, 10);
+        assertEquals(1, query.getPageIndex());
+        assertEquals(first + 1, query.clone().getThinkPageIndex());
+    }
+
+    @Test
     public void testPage() {
         QueryParam param = new QueryParam();
 
@@ -66,6 +79,7 @@ public class QueryParamTest {
     public void testCustomFirstPage2(){
         QueryParam param = new QueryParam();
 
+        param.setFirstPageIndex(0);
         param.doPaging(4,10);
 
         param.setFirstPageIndex(1);

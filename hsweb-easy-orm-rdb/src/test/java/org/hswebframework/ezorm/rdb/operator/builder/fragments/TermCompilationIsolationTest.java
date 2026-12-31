@@ -2,6 +2,7 @@ package org.hswebframework.ezorm.rdb.operator.builder.fragments;
 
 import org.hswebframework.ezorm.core.param.SqlTerm;
 import org.hswebframework.ezorm.core.param.Term;
+import org.hswebframework.ezorm.rdb.TestSyncSqlExecutor;
 import org.hswebframework.ezorm.rdb.executor.SqlRequest;
 import org.hswebframework.ezorm.rdb.metadata.*;
 import org.hswebframework.ezorm.rdb.metadata.dialect.Dialect;
@@ -14,10 +15,13 @@ import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
 import org.hswebframework.ezorm.rdb.operator.dml.delete.DeleteOperatorParameter;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateColumn;
 import org.hswebframework.ezorm.rdb.operator.dml.update.UpdateOperatorParameter;
+import org.hswebframework.ezorm.rdb.supports.h2.H2ConnectionProvider;
 import org.junit.Test;
 
 import java.sql.JDBCType;
+import java.sql.SQLException;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Supplier;
 import static org.junit.Assert.*;
 
@@ -57,10 +61,8 @@ public class TermCompilationIsolationTest {
             deletion.getWhere().add(deleteTerm);
             var deleteBuilder = DefaultDeleteSqlBuilder.of(parent); deleteBuilder.setUseBlock(block);
             assertRepeatable(() -> deleteBuilder.build(deletion), deleteTerm);
-            var update = new UpdateOperatorParameter(); var updateTerm = foreignKeyTerm();
-            update.getWhere().add(updateTerm);
-            var column = new UpdateColumn(); column.setColumn("state"); column.setValue("changed");
-            update.getColumns().add(column);
+            var updateTerm = foreignKeyTerm();
+            var update = updateState(updateTerm);
             var updateBuilder = DefaultUpdateSqlBuilder.of(parent); updateBuilder.setUseBlock(block);
             var first = updateBuilder.build(update); var second = updateBuilder.build(update);
             assertArrayEquals(new Object[]{"changed", "A", "on"}, first.getParameters());
@@ -74,27 +76,76 @@ public class TermCompilationIsolationTest {
         var parent = parent();
         var query = new QueryOperatorParameter();
         query.setFrom("parent");
-        query.getWhere().add(Term.of("children.name", "eq", null));
-        var builder = QueryTermsFragmentBuilder.of(parent);
-        assertTrue(builder.createFragments(query).isEmpty());
         var deletion = new DeleteOperatorParameter();
-        deletion.getWhere().addAll(query.getWhere());
+        var builder = QueryTermsFragmentBuilder.of(parent);
         var deleteBuilder = DefaultDeleteSqlBuilder.of(parent);
-        assertThrows(UnsupportedOperationException.class, () -> deleteBuilder.build(deletion));
+        var updateBuilder = DefaultUpdateSqlBuilder.of(parent);
+        for (boolean block : List.of(false, true)) {
+            builder.setUseBlock(block);
+            deleteBuilder.setUseBlock(block);
+            updateBuilder.setUseBlock(block);
+            for (var omitted : List.of(Term.of("children.name", "eq", null),
+                                       Term.of("children.name", "eq", null).and("state", "eq", null))) {
+                query.setWhere(List.of(omitted));
+                deletion.setWhere(List.of(omitted));
+                assertTrue(builder.createFragments(query).isEmpty());
+                assertThrows(UnsupportedOperationException.class, () -> deleteBuilder.build(deletion));
+                assertThrows(UnsupportedOperationException.class, () -> updateBuilder.build(updateState(omitted)));
+            }
+        }
+        assertTrue(updateBuilder.build(updateState(Term.of("state", "notnull", null))).getSql().contains("is not null"));
+    }
 
-        var missing = Term.of("children.name", "isnull", null);
-        query.getWhere().add(missing);
-        deletion.getWhere().add(missing);
-        assertTrue(builder.createFragments(query).toRequest().getSql().contains("is null"));
-        assertTrue(deleteBuilder.build(deletion).getSql().contains("is null"));
+    @Test
+    public void foreignKeyPredicatesSelectAndModifyOnlyMatchingParents() throws SQLException {
+        assertForeignKeyTarget(parent(), Term.of("children.name", "eq", null).and("state", "isnull", null), "P2");
+        assertForeignKeyTarget(parent("c"), Term.of("children.name", "isnull", null), "P1");
+    }
 
+    private static void assertForeignKeyTarget(RDBTableMetadata parent, Term term, String expectedId) throws SQLException {
+        var provider = new H2ConnectionProvider();
+        try (var connection = provider.getConnection()) {
+            var sql = new TestSyncSqlExecutor(provider);
+            sql.update("create table parent (id varchar, state varchar)");
+            sql.update("create table child (parentId varchar, name varchar, state varchar)");
+            // 父子表的空值分布不同，P3 没有子记录。
+            sql.update("insert into parent values ('P1', null), ('P2', 'on'), ('P3', null)");
+            sql.update("insert into child values ('P1', null, 'on'), ('P2', 'A', null)");
+            connection.setAutoCommit(false);
+            var expected = List.of(Map.of("ID", expectedId));
+            for (boolean block : List.of(false, true)) {
+                var query = new QueryOperatorParameter();
+                query.setFrom("parent");
+                query.getWhere().add(term);
+                var builder = QueryTermsFragmentBuilder.of(parent);
+                builder.setUseBlock(block);
+                var where = builder.createFragments(query).toRequest();
+                assertEquals(expected, sql.select("select id from parent where " + where.getSql(), where.getParameters()));
+
+                var update = DefaultUpdateSqlBuilder.of(parent);
+                update.setUseBlock(block);
+                assertEquals(1, sql.update(update.build(updateState(term))));
+                assertEquals(expected, sql.select("select id from parent where state = 'changed'"));
+
+                var deletion = new DeleteOperatorParameter();
+                deletion.getWhere().add(term);
+                var delete = DefaultDeleteSqlBuilder.of(parent);
+                delete.setUseBlock(block);
+                assertEquals(1, sql.update(delete.build(deletion)));
+                assertTrue(sql.select("select id from parent where id = ?", expectedId).isEmpty());
+                connection.rollback();
+            }
+        }
+    }
+
+    private static UpdateOperatorParameter updateState(Term term) {
         var update = new UpdateOperatorParameter();
         var column = new UpdateColumn();
         column.setColumn("state");
         column.setValue("changed");
         update.getColumns().add(column);
-        update.getWhere().add(Term.of("state", "notnull", null));
-        assertTrue(DefaultUpdateSqlBuilder.of(parent).build(update).getSql().contains("is not null"));
+        update.getWhere().add(term);
+        return update;
     }
 
     @Test
@@ -141,10 +192,14 @@ public class TermCompilationIsolationTest {
     }
 
     private static RDBTableMetadata parent() {
+        return parent("children");
+    }
+
+    private static RDBTableMetadata parent(String alias) {
         var database = new RDBDatabaseMetadata(Dialect.H2);
         var schema = new RDBSchemaMetadata("PUBLIC"); database.addSchema(schema); database.setCurrentSchema(schema);
         var parent = table(schema, "parent", "id", "state"); table(schema, "child", "parentId", "name", "state");
-        parent.addForeignKey(ForeignKeyBuilder.builder().name("children").target("child").alias("children").build().addColumn("id", "parentId"));
+        parent.addForeignKey(ForeignKeyBuilder.builder().name("children").target("child").alias(alias).build().addColumn("id", "parentId"));
         return parent;
     }
 

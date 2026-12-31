@@ -7,7 +7,6 @@ import org.hswebframework.ezorm.core.param.Term;
 import org.hswebframework.ezorm.rdb.metadata.key.ForeignKeyMetadata;
 import org.hswebframework.ezorm.rdb.metadata.RDBFeatureType;
 import org.hswebframework.ezorm.rdb.operator.builder.fragments.SqlFragments;
-import org.hswebframework.ezorm.rdb.operator.builder.fragments.TermFragmentBuilder;
 import org.hswebframework.ezorm.rdb.operator.dml.query.QueryOperatorParameter;
 
 import java.util.List;
@@ -31,14 +30,6 @@ public interface ForeignKeyTermFragmentBuilder extends Feature {
     @Override
     default FeatureType getType() {
         return RDBFeatureType.foreignKeyTerm;
-    }
-
-    // 若目标比较会被略过，不能生成仅包含外键连接条件的 EXISTS。
-    static boolean supportsTerm(ForeignKeyMetadata key, String column, Term term) {
-        return term.getValue() != null || key.getTarget().getColumn(column)
-            .flatMap(target -> target.findFeature(TermFragmentBuilder.createFeatureId(term.getTermType())))
-            .map(TermFragmentBuilder::supportsNullValue)
-            .orElse(false);
     }
 
     SqlFragments createFragments(String tableName, ForeignKeyMetadata key, List<Term> terms);

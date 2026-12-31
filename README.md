@@ -202,6 +202,12 @@ JPA 实体属性从属性描述符、getter 返回类型和 setter 参数类型�
 RDB 查询、更新和删除根据列上实际注册的 `TermFragmentBuilder.supportsNullValue()` 判断是否编译值为 null 的条件。
 `isnull`、`notnull`、`empty` 和 `nempty` 可省略值，已有 DSL 调用保持有效。其他操作符默认忽略空值，
 例如 `eq` 传 null 仍不会产生 `IS NULL`。自定义操作符可覆写该方法并处理空值。跳过当前比较时仍保留子条件。
+外键条件在目标表及其别名下整体编译。忽略父比较时，子条件仍属于目标表。没有有效筛选时省略整个关联条件，更新和删除继续执行无条件保护。
+
+## 查询页码
+
+`QueryParam` 的内部页偏移从 0 开始。省略页码时始终查询首页，`easyorm.page.fist.index` 指定调用方的首页编号。
+显式页码通过 `setPageIndex` 或 `doPaging` 换算，`getThinkPageIndex()` 返回调用方页码。
 
 ## 已有条件分组
 

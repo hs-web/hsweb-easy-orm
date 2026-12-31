@@ -90,7 +90,6 @@ public class QueryTermsFragmentBuilder extends AbstractTermsFragmentBuilder<Quer
             .orElseGet(() -> {//外键关联查询
                 return metaData
                     .getForeignKey(arr[0])
-                    .filter(key -> ForeignKeyTermFragmentBuilder.supportsTerm(key, arr[1], term))
                     .flatMap(key -> key
                         .getSource()
                         .findFeature(ForeignKeyTermFragmentBuilder.ID)
